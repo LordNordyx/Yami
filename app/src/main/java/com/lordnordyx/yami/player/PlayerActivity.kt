@@ -64,6 +64,10 @@ class PlayerActivity : SDLActivity(), InputManager.InputDeviceListener {
     private var instantText = false
     private var minimap = false
     private var look = Look.SHARP
+    private var stateSlot = 1
+    private var stateSeq = 0
+    private var stateCmd = ""
+    private var lastStateMsg = ""
     /** Set when the player (not the game) ended the session: quit, restart. */
     private var userQuit = false
     private lateinit var inputConfig: InputConfig
@@ -161,6 +165,10 @@ class PlayerActivity : SDLActivity(), InputManager.InputDeviceListener {
         hideSystemBars()
 
         status = EngineStatus(File(repo.runtimeDir, "status-${g.id}.txt")) { m ->
+            m["state_msg"]?.takeIf { it != lastStateMsg }?.let { msg ->
+                lastStateMsg = msg
+                Toast.makeText(this, msg.substringAfter('|').replaceFirstChar { it.uppercase() }, Toast.LENGTH_SHORT).show()
+            }
             turboActive = m["turbo"] == "1"
             touch?.turboActive = turboActive
             // Not only while the info overlay is shown
@@ -315,7 +323,22 @@ class PlayerActivity : SDLActivity(), InputManager.InputDeviceListener {
         instantText = instantText,
         minimap = minimap,
         look = look.label,
+        slot = stateSlot,
+        slotInfo = slotInfo(stateSlot),
     )
+
+    /** "Slot 2 · 14:05 · Route 1", or "Slot 2 · empty". */
+    private fun slotInfo(n: Int): String {
+        val g = game ?: return "Slot $n"
+        val f = File(repo.saveDir(g.id), ".states/slot$n.txt")
+        if (!f.exists()) return "‹  Slot $n · empty  ›"
+        val lines = runCatching { f.readLines() }.getOrDefault(emptyList())
+        val t = lines.getOrNull(0)?.toLongOrNull()?.let {
+            java.text.SimpleDateFormat("d MMM HH:mm", java.util.Locale.getDefault()).format(java.util.Date(it * 1000))
+        } ?: "?"
+        val map = lines.getOrNull(1)?.take(18).orEmpty()
+        return "‹  $n · $t${if (map.isNotBlank()) " · $map" else ""}  ›"
+    }
 
     private fun toggleMenu() {
         val m = menu ?: return
@@ -339,6 +362,7 @@ class PlayerActivity : SDLActivity(), InputManager.InputDeviceListener {
                 appendLine("look_integer=${settings.fit == ScreenFit.INTEGER}")
                 appendLine("look_shader=${shader?.absolutePath ?: ""}")
                 appendLine("look_intensity=${settings.shaderIntensity}")
+                if (stateCmd.isNotEmpty()) appendLine("state_cmd=$stateCmd")
             })
         }
     }
@@ -361,11 +385,24 @@ class PlayerActivity : SDLActivity(), InputManager.InputDeviceListener {
         when (a) {
             QuickMenuView.Action.LOOK_NEXT -> return cycleLook(1)
             QuickMenuView.Action.LOOK_PREV -> return cycleLook(-1)
+            QuickMenuView.Action.SLOT_NEXT, QuickMenuView.Action.SLOT_PREV -> {
+                val d = if (a == QuickMenuView.Action.SLOT_NEXT) 1 else -1
+                stateSlot = (stateSlot - 1 + d + 4) % 4 + 1
+                menu?.show(menuState())
+                return
+            }
             else -> {}
         }
         menu?.visibility = View.GONE
         when (a) {
-            QuickMenuView.Action.LOOK_NEXT, QuickMenuView.Action.LOOK_PREV -> {}
+            QuickMenuView.Action.LOOK_NEXT, QuickMenuView.Action.LOOK_PREV,
+            QuickMenuView.Action.SLOT_NEXT, QuickMenuView.Action.SLOT_PREV -> {}
+            QuickMenuView.Action.STATE_SAVE, QuickMenuView.Action.STATE_LOAD -> {
+                // the menu closes and the game runs on; the runtime does it on the
+                // next map frame and answers through the status file
+                stateCmd = "${if (a == QuickMenuView.Action.STATE_SAVE) "save" else "load"}:$stateSlot:${++stateSeq}"
+                writeControl()
+            }
             QuickMenuView.Action.RESUME -> {}
             QuickMenuView.Action.TURBO -> injector.tap(RgssButton.TURBO)
             QuickMenuView.Action.TOUCH -> touch?.let {

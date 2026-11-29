@@ -2070,7 +2070,9 @@ module Yami
       raw.each_line do |l|
         k, v = l.strip.split("=", 2)
         next unless k && v
-        if STATE.key?(k)
+        if k == "state_cmd"
+          Yami::SaveStates.request(v)
+        elsif STATE.key?(k)
           STATE[k] = v == "true"
         elsif LOOK_KEYS.include?(k)
           look[k] = v
@@ -2594,6 +2596,117 @@ module Yami
 
 end
 
+# -----------------------------------------------------------------------------
+# Save states: the whole game state (what the game's own save writes: map,
+# player, party, bag, switches, variables, running events), any time on the
+# map, in 4 slots. Restored the way the game's own load does it.
+# -----------------------------------------------------------------------------
+module Yami
+  module SaveStates
+    SLOTS = 4
+    # globals that make up a game: RMXP's $game_*, Essentials' (all versions)
+    KEEP = /\A\$(game_|Pokemon|Trainer\z|player\z|bag\z|stats\z|MapFactory\z|map_factory\z|PokemonGlobal\z)/
+    SKIP = /\A\$(game_temp|PokemonTemp|game_temp_|PokemonEncounters)/
+    module_function
+
+    def dir
+      d = File.join(Yami.cfg("save_dir").to_s, ".states")
+      Dir.mkdir(d) unless File.directory?(d)
+      d
+    end
+
+    def path(n, ext) = File.join(dir, "slot#{n}.#{ext}")
+
+    # "save:2:17" (action, slot, sequence number from the menu)
+    def request(v)
+      act, slot, seq = v.to_s.split(":")
+      return if seq.nil? || seq == @seq
+      @seq = seq
+      @pending = [act, slot.to_i.clamp(1, SLOTS)]
+    end
+
+    def say(msg)
+      @n = (@n || 0) + 1
+      Yami.status("state_msg", "#{@n}|#{msg}")
+      Yami.log("save state: #{msg}")
+    end
+
+    def tick
+      @ready = true
+      return unless @pending
+      unless defined?(::Scene_Map) && $scene.is_a?(::Scene_Map)
+        say("only on the map: not in battles or menus") if @pending
+        @pending = nil
+        return
+      end
+      act, slot = @pending
+      @pending = nil
+      act == "load" ? load(slot) : save(slot)
+    rescue StandardError => e
+      say("failed: #{e.class}: #{e.message[0, 80]}")
+    end
+
+    def names
+      global_variables.map(&:to_s).select { |g| g =~ KEEP && g !~ SKIP }
+    end
+
+    def save(slot)
+      data = {}
+      skipped = []
+      names.each do |g|
+        v = eval(g)
+        next if v.nil?
+        begin
+          Marshal.dump(v)
+          data[g] = v
+        rescue StandardError
+          skipped << g
+        end
+      end
+      map = ($game_map.respond_to?(:map_id) ? $game_map.map_id : 0) rescue 0
+      mapname = (pbGetMapNameFromId(map) rescue nil) || ((load_data("Data/MapInfos.rxdata")[map].name rescue nil)) || "Map #{map}"
+      meta = { "time" => Time.now.to_i, "frames" => Graphics.frame_count, "map" => map, "map_name" => mapname.to_s }
+      tmp = path(slot, "tmp")
+      IO.binwrite(tmp, Marshal.dump([meta, data]))
+      File.rename(tmp, path(slot, "yst"))
+      IO.write(path(slot, "txt"), "#{meta["time"]}\n#{meta["map_name"]}\n")
+      begin
+        snap = Graphics.snap_to_bitmap
+        snap.to_file(path(slot, "png")) if snap.respond_to?(:to_file)
+        snap.dispose
+      rescue StandardError
+      end
+      Yami.log("save state #{slot}: #{data.size} parts#{skipped.empty? ? "" : ", skipped #{skipped.join(" ")}"}")
+      say("saved to slot #{slot}")
+    end
+
+    def load(slot)
+      f = path(slot, "yst")
+      return say("slot #{slot} is empty") unless File.exist?(f)
+      meta, data = Marshal.load(IO.binread(f))
+      data.each do |g, v|
+        next unless g =~ KEEP
+        $__yami_state_v = v
+        eval("#{g} = $__yami_state_v")
+      end
+      $__yami_state_v = nil
+      Graphics.frame_count = meta["frames"] if meta["frames"]
+      # what a fresh load sets up again
+      $game_temp = ::Game_Temp.new if defined?(::Game_Temp)
+      $PokemonTemp = ::PokemonTemp.new if defined?(::PokemonTemp) && $PokemonTemp
+      $game_map = $MapFactory.map if defined?($MapFactory) && $MapFactory.respond_to?(:map)
+      $game_map = $map_factory.map if defined?($map_factory) && $map_factory.respond_to?(:map)
+      ($game_map.need_refresh = true) rescue nil
+      ($game_player.center($game_player.x, $game_player.y)) rescue nil
+      ($game_system.bgm_play($game_system.playing_bgm)) rescue nil
+      ($game_system.bgs_play($game_system.playing_bgs)) rescue nil
+      $scene = ::Scene_Map.new
+      say("loaded slot #{slot}")
+    end
+  end
+end
+
+Yami.on_tick { Yami::SaveStates.tick }
 Yami.on_tick { Yami::Features.tick }
 Yami.on_tick { Yami::ShinyOdds.install }
 Yami.on_tick { Yami::InstantText.install }

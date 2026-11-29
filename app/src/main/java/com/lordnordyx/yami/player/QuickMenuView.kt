@@ -30,14 +30,16 @@ class QuickMenuView(
 ) : FrameLayout(context) {
 
     enum class Action {
-        RESUME, LOOK_NEXT, LOOK_PREV, TURBO, INSTANT_TEXT, MINIMAP, TOUCH, EDIT_LAYOUT, RESET_LAYOUT, INFO,
+        RESUME, LOOK_NEXT, LOOK_PREV, STATE_SAVE, STATE_LOAD, SLOT_NEXT, SLOT_PREV, TURBO, INSTANT_TEXT, MINIMAP, TOUCH, EDIT_LAYOUT, RESET_LAYOUT, INFO,
         SCREENSHOT, LOG, SOFT_RESET, RESTART, QUIT,
     }
 
     data class State(val turbo: Boolean, val touchVisible: Boolean, val info: Boolean, val title: String,
-                     val instantText: Boolean = false, val minimap: Boolean = false, val look: String = "")
+                     val instantText: Boolean = false, val minimap: Boolean = false, val look: String = "",
+                     val slot: Int = 1, val slotInfo: String = "empty")
 
-    private class Item(val action: Action, val row: View, val label: TextView, val value: TextView?, val cycles: Boolean)
+    private class Item(val action: Action, val row: View, val label: TextView, val value: TextView?,
+                       val prev: Action?, val next: Action?)
 
     private val items = ArrayList<Item>()
     private var selected = 0
@@ -93,7 +95,9 @@ class QuickMenuView(
             setPadding((14 * dp).toInt(), (2 * dp).toInt(), (14 * dp).toInt(), (10 * dp).toInt())
         })
         add(Action.RESUME, "Resume")
-        add(Action.LOOK_NEXT, "Look", "‹  ${s.look}  ›", cycles = true)
+        add(Action.LOOK_NEXT, "Look", "‹  ${s.look}  ›", prev = Action.LOOK_PREV, next = Action.LOOK_NEXT)
+        add(Action.STATE_SAVE, "Save state", "‹  Slot ${s.slot}  ›", prev = Action.SLOT_PREV, next = Action.SLOT_NEXT)
+        add(Action.STATE_LOAD, "Load state", s.slotInfo, prev = Action.SLOT_PREV, next = Action.SLOT_NEXT)
         add(Action.TURBO, "Speed-up", onOff(s.turbo))
         add(Action.INSTANT_TEXT, "Instant text", onOff(s.instantText))
         add(Action.MINIMAP, "Minimap", onOff(s.minimap))
@@ -120,7 +124,8 @@ class QuickMenuView(
 
     private fun onOff(b: Boolean) = if (b) "ON" else "off"
 
-    private fun add(a: Action, label: String, value: String? = null, cycles: Boolean = false) {
+    private fun add(a: Action, label: String, value: String? = null, prev: Action? = null, next: Action? = null) {
+        val cycles = next != null
         val row = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -143,7 +148,7 @@ class QuickMenuView(
         }
         val index = items.size
         row.setOnClickListener { selected = index; highlight(); onAction(a) }
-        items += Item(a, row, lt, vt, cycles)
+        items += Item(a, row, lt, vt, prev, next)
         list.addView(row)
     }
 
@@ -167,7 +172,7 @@ class QuickMenuView(
 
     private fun change(right: Boolean) {
         val it = items.getOrNull(selected) ?: return
-        if (it.cycles) onAction(if (right) Action.LOOK_NEXT else Action.LOOK_PREV)
+        (if (right) it.next else it.prev)?.let(onAction)
     }
 
     /** @return true if consumed. */
