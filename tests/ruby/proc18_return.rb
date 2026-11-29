@@ -24,6 +24,18 @@ check "arity kept (Essentials events dispatch on it)", c.arity == 2
 check "procs without return untouched", proc { |x| x }.call(5) == 5
 check "1.8 character code comparison (Xenoverse starter: comparison of String with 6)",
       ("Ab"[0] < 100) && ("z"[0] >= 6) && ("a" < "b") && (begin; "ab" < 6; false; rescue ArgumentError; true; end)
+require "tmpdir"
+eval(<<~S, TOPLEVEL_BINDING, "050_Compiler.rb", 1)
+  class StringInput
+    def initialize(s); @string=s; @pos=0; end
+    def getc; ch=@string[@pos]; @pos+=1; ch; end
+  end
+  $si = StringInput.new("\\x03").getc
+  File.binwrite(File.join(Dir.tmpdir, "yami_getc.bin"), "\\x04")
+  $fg = File.open(File.join(Dir.tmpdir, "yami_getc.bin"), "rb") { |f| f.getc }
+S
+check "1.8 getc gives bytes to game code (Essentials dex data: growth rate)", $si == 3 && $fg == 4 &&
+      eval('File.open(File.join(Dir.tmpdir, "yami_getc.bin"), "rb") { |f| f.getc }', binding, "/usr/lib/ruby/lib.rb", 1) == "\x04"
 logged = []
 Yami.singleton_class.send(:define_method, :log) { |m| logged << m.to_s }
 begin

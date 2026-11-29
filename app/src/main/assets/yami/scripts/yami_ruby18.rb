@@ -145,6 +145,50 @@ module Yami
       define_missing(Object, :to_a) { [self] }
       install_proc18
       install_char_compare
+      install_getc18
+    end
+
+    # Ruby 1.8's getc returned the byte as an Integer; since 1.9 it is a
+    # one-character String. Essentials reads its binary data (Pokédex: growth
+    # rate, types, base stats ...) through getc - File#getc, and its own
+    # StringInput class, whose getc is `@string[@pos]` (also an Integer in
+    # 1.8). Read as Strings, a Pokémon's growth rate becomes "\x01" and
+    # creating one fails (Xenoverse starter: comparison of String with 6 /
+    # no implicit conversion). For the game's own code, getc gives the byte
+    # again, as it did under 1.8.
+    def self.game_caller?(loc)
+      path = loc&.path.to_s
+      !path.empty? && !path.start_with?("/", "<") && path !~ /\A[A-Za-z]:|yami_/
+    end
+
+    module Getc18IO
+      def getc
+        c = super
+        c.is_a?(String) && Yami::Ruby18.game_caller?(caller_locations(1, 1)&.first) ? c.ord : c
+      end
+    end
+
+    module Getc18Game
+      def getc
+        c = super
+        c.is_a?(String) && c.length == 1 ? c.ord : c
+      end
+    end
+
+    def self.install_getc18
+      IO.prepend(Getc18IO) unless IO.ancestors.include?(Getc18IO)
+      # the game's StringInput is defined later, as its scripts load
+      @getc_tp ||= TracePoint.new(:class) do |tp|
+        k = tp.self
+        if k.is_a?(Class) && k.name == "StringInput" && !k.ancestors.include?(Getc18Game)
+          k.prepend(Getc18Game)
+          log("ruby 1.8: StringInput#getc returns bytes as numbers")
+        end
+      end
+      @getc_tp.enable
+      if defined?(::StringInput) && !::StringInput.ancestors.include?(Getc18Game)
+        ::StringInput.prepend(Getc18Game)
+      end
     end
 
     # Ruby 1.8: `str[i]` and `?c` were Integers (character codes); since 1.9
