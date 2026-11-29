@@ -134,17 +134,24 @@ class QuickMenuView(
         }
         val lt = TextView(context).apply {
             text = label
+            maxLines = 1
+            isSingleLine = true
             setTextColor(0xFFECEAF2.toInt()); textSize = 16f
             typeface = Typeface.create("sans-serif", Typeface.NORMAL)
         }
-        row.addView(lt, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        // the label keeps its width; the value takes what's left and ellipsizes
+        row.addView(lt, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT))
         val vt = value?.let {
             TextView(context).apply {
                 text = it
                 setTextColor(if (it == "ON" || cycles) accent else 0xFF8C8B99.toInt())
                 textSize = 13f
                 typeface = pixel ?: Typeface.MONOSPACE
-            }.also { v -> row.addView(v) }
+                maxLines = 1
+                isSingleLine = true
+                ellipsize = android.text.TextUtils.TruncateAt.MIDDLE
+                gravity = Gravity.END
+            }.also { v -> row.addView(v, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { leftMargin = (12 * dp).toInt() }) }
         }
         val index = items.size
         row.setOnClickListener { selected = index; highlight(); onAction(a) }

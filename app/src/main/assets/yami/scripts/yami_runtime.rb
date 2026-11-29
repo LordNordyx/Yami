@@ -2634,16 +2634,38 @@ module Yami
     def tick
       @ready = true
       return unless @pending
-      unless defined?(::Scene_Map) && $scene.is_a?(::Scene_Map)
-        say("only on the map: not in battles or menus") if @pending
+      act, slot = @pending
+      on_map = defined?(::Scene_Map) && $scene.is_a?(::Scene_Map)
+      # saving needs the map; loading also works from the title screen (like
+      # an emulator), once the game's database exists
+      unless on_map || (act == "load" && $scene && defined?(::Scene_Map) && database_ready)
+        say(act == "load" ? "start the game first (title screen), then load" : "only on the map: not in battles or menus")
         @pending = nil
         return
       end
-      act, slot = @pending
       @pending = nil
       act == "load" ? load(slot) : save(slot)
     rescue StandardError => e
       say("failed: #{e.class}: #{e.message[0, 80]}")
+    end
+
+    # The database RMXP's title screen loads: a state loaded from the title
+    # needs it, and some games only read it when a game starts.
+    DATABASE = %w[actors classes skills items weapons armors enemies troops states
+                  animations tilesets common_events system].freeze
+
+    def database_ready
+      DATABASE.each do |n|
+        g = "$data_#{n}"
+        next if eval(g)
+        f = "Data/#{n.split("_").map(&:capitalize).join}.rxdata"
+        $__yami_state_v = (load_data(f) rescue nil)
+        eval("#{g} = $__yami_state_v") if $__yami_state_v
+      end
+      $__yami_state_v = nil
+      !$data_tilesets.nil? && !$data_system.nil?
+    rescue StandardError
+      false
     end
 
     def names

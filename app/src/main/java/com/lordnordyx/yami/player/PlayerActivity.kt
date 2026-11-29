@@ -334,9 +334,11 @@ class PlayerActivity : SDLActivity(), InputManager.InputDeviceListener {
         if (!f.exists()) return "‹  Slot $n · empty  ›"
         val lines = runCatching { f.readLines() }.getOrDefault(emptyList())
         val t = lines.getOrNull(0)?.toLongOrNull()?.let {
-            java.text.SimpleDateFormat("d MMM HH:mm", java.util.Locale.getDefault()).format(java.util.Date(it * 1000))
+            val d = java.util.Date(it * 1000)
+            val today = android.text.format.DateUtils.isToday(d.time)
+            java.text.SimpleDateFormat(if (today) "HH:mm" else "d MMM", java.util.Locale.getDefault()).format(d)
         } ?: "?"
-        val map = lines.getOrNull(1)?.take(18).orEmpty()
+        val map = lines.getOrNull(1)?.take(14).orEmpty()
         return "‹  $n · $t${if (map.isNotBlank()) " · $map" else ""}  ›"
     }
 
