@@ -22,4 +22,17 @@ check "return in a script's proc leaves only the proc (Xenoverse map-change hand
 check "self and instance variables kept, early return value", c.call(:x, 1) == 7 && c.call(:ranch) == :left_early
 check "arity kept (Essentials events dispatch on it)", c.arity == 2
 check "procs without return untouched", proc { |x| x }.call(5) == 5
+check "1.8 character code comparison (Xenoverse starter: comparison of String with 6)",
+      ("Ab"[0] < 100) && ("z"[0] >= 6) && ("a" < "b") && (begin; "ab" < 6; false; rescue ArgumentError; true; end)
+logged = []
+Yami.singleton_class.send(:define_method, :log) { |m| logged << m.to_s }
+begin
+  eval("def starter_pick(x) = x.fetch(:nope)\nstarter_pick({})", TOPLEVEL_BINDING, "077_SceltaStarter.rb", 1)
+rescue KeyError, IndexError
+end
+begin
+  eval("nil.upcase", TOPLEVEL_BINDING, "078_Other.rb", 1)
+rescue NoMethodError
+end
+check "game programming errors go to the log at once, with the place", logged.any? { |m| m =~ /game error: NoMethodError.*078_Other\.rb:1/m }
 exit(1) if $fail

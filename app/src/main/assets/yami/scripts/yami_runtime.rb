@@ -3027,6 +3027,9 @@ end
 module Yami
   RAISED = []
   RAISED_PAUSED = [false]   # while Yami looks around (problem report)
+  PROGRAM_ERRORS = [ArgumentError, NoMethodError, TypeError, NameError, ZeroDivisionError,
+                    FloatDomainError, LocalJumpError, FrozenError, RangeError]
+  PROGRAM_LOGGED = [0]
   QUIET = [0]
   # Yami's own checks that expect to fail sometimes (and handle it): their
   # errors aren't the game's and stay out of the list. Everything else -
@@ -3056,6 +3059,19 @@ begin
     Yami::RAISED.delete_if { |x| x[0] == entry[0] && x[2] == entry[2] }   # each distinct error once, latest last
     Yami::RAISED << entry
     Yami::RAISED.shift while Yami::RAISED.size > 16
+    # programming errors in game code: written to the log the moment they
+    # happen, with the game's own line, so the cause is there even when the
+    # game catches it and shows only its own message ("Script error within
+    # event ...") or no report is taken afterwards
+    if Yami::PROGRAM_ERRORS.any? { |k| e.is_a?(k) } && path !~ /yami_/ && !path.start_with?("/") &&
+       !Yami::LOGGED_ONCE["err:#{entry[0]}:#{entry[2]}"] && (Yami::PROGRAM_LOGGED[0] += 1) <= 40
+      Yami.quiet do
+        src = (defined?(Yami::LoopWatch) && Yami::LoopWatch.source_line(path, tp.lineno)) rescue nil
+        Yami.log_once("err:#{entry[0]}:#{entry[2]}",
+                      "game error: #{entry[0]}: #{entry[1]}\n    at #{entry[2]}" +
+                      (src.to_s.empty? ? "" : "\n    #{File.basename(path)}:#{tp.lineno}: #{src.to_s.strip[0, 160]}"))
+      end rescue nil
+    end
   end.enable
 rescue StandardError
 end

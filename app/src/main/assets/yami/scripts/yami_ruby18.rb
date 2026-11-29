@@ -144,6 +144,38 @@ module Yami
       define_missing(Object, :type) { self.class }
       define_missing(Object, :to_a) { [self] }
       install_proc18
+      install_char_compare
+    end
+
+    # Ruby 1.8: `str[i]` and `?c` were Integers (character codes); since 1.9
+    # they are one-character Strings. Game code comparing them with numbers
+    # (`text[i] < 6`, `c >= 48`) now raises "comparison of String with 6
+    # failed". Only a comparison that would raise anyway changes: a
+    # one-character String against an Integer compares its character code,
+    # which is what the same line did under 1.8.
+    module CharCompare18
+      %i[< > <= >=].each do |op|
+        define_method(op) do |o|
+          if o.is_a?(Integer) && length == 1
+            Yami::Ruby18.note_char(op, o, caller_locations(1, 1)&.first)
+            ord.send(op, o)
+          else
+            super(o)
+          end
+        end
+      end
+    end
+
+    def self.install_char_compare
+      String.prepend(CharCompare18) unless String.ancestors.include?(CharCompare18)
+    end
+
+    def self.note_char(op, o, loc)
+      @char_noted ||= {}
+      where = loc ? "#{File.basename(loc.path.to_s)}:#{loc.lineno}" : "?"
+      return if @char_noted[where]
+      @char_noted[where] = true
+      log("ruby 1.8: character compared with a number (#{op} #{o}) at #{where}: used its code")
     end
 
     # Ruby 1.8's Kernel#proc made a lambda: `return` inside it returned from the
