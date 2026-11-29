@@ -431,6 +431,7 @@ class << Graphics
   # walks at the right speed and looks smoother; animations counted in frames
   # play faster.
   def frame_rate=(v)
+    Yami::Pace.requested = v.to_i if v.to_i > 0 && defined?(Yami::Pace)
     v = 60 if Yami.flag("force_60") && v.to_i < 60
     if Yami::Turbo.active
       Yami::Turbo.base_rate = v
@@ -3029,6 +3030,75 @@ end
 Yami.on_tick { Yami::Inspector.tick }
 Yami.on_tick { Yami::SaveStates.tick }
 Yami.on_tick { Yami::Features.tick }
+# "60 FPS" keeps walking at the right speed (Essentials scales movement by
+# the frame rate), but waits are counted in frames: an event's "Wait 20
+# frames", a move route's wait step and Essentials' pbWait(n) ran 1.5x
+# faster than the walking, so in cutscenes the camera (a move route full of
+# waits) went on ahead while the characters were still walking. Waits are
+# stretched by the same factor, so they take as long as at the game's rate.
+module Yami
+  module Pace
+    @requested = 40   # RPG Maker XP's own rate until the game sets one
+    class << self
+      attr_accessor :requested
+    end
+    module_function
+
+    def factor
+      return 1.0 unless Yami.flag("force_60")
+      base = Yami::Turbo.active ? (Yami::Turbo.base_rate || 60) : Graphics.frame_rate
+      f = base.to_f / [@requested.to_i, 1].max
+      f > 1.01 ? f : 1.0
+    rescue StandardError
+      1.0
+    end
+
+    def install
+      return true if @done
+      return false unless defined?($scene) && $scene
+      @done = true
+      return true unless Yami.flag("force_60") && Yami.respond_to?(:cfg) && Yami.cfg("rgss").to_i <= 1
+      n = 0
+      ic = [:Interpreter, :Game_Interpreter].map { |c| Object.const_defined?(c) ? Object.const_get(c) : nil }.compact.first
+      if ic && ic.method_defined?(:command_106)
+        wait_cmd = ic.instance_method(:command_106)
+        ic.send(:define_method, :command_106) do |*a, &b|
+          r = wait_cmd.bind_call(self, *a, &b)
+          w = @wait_count.to_i
+          @wait_count = (w * Yami::Pace.factor).round if w > 0
+          r
+        end
+        n += 1
+      end
+      if defined?(::Game_Character) && ::Game_Character.method_defined?(:move_type_custom)
+        custom = ::Game_Character.instance_method(:move_type_custom)
+        ::Game_Character.send(:define_method, :move_type_custom) do |*a, &b|
+          cmd = (@move_route.list[@move_route_index] rescue nil)
+          r = custom.bind_call(self, *a, &b)
+          if cmd && cmd.code == 15 && @wait_count.to_i > 0
+            @wait_count = ((@wait_count + 1) * Yami::Pace.factor).round - 1
+          end
+          r
+        end
+        n += 1
+      end
+      if Object.private_method_defined?(:pbWait) || Object.method_defined?(:pbWait)
+        pbwait = Object.instance_method(:pbWait)
+        if pbwait.arity != 0
+          Object.send(:define_method, :pbWait) do |frames = 1, *a, &b|
+            frames = (frames * Yami::Pace.factor).round if frames.is_a?(Integer)
+            pbwait.bind_call(self, frames, *a, &b)
+          end
+          Object.send(:private, :pbWait)
+          n += 1
+        end
+      end
+      Yami.log("60 FPS: #{n} kinds of frame-counted waits stretched to match (x#{Yami::Pace.factor.round(2)})")
+      true
+    end
+  end
+end
+Yami.on_tick { Yami::Pace.install }
 Yami.on_tick { Yami::ShinyOdds.install }
 Yami.on_tick { Yami::InstantText.install }
 Yami.on_tick { Yami::Minimap.tick }

@@ -160,7 +160,7 @@ fun ColumnScope.SettingsCategoryContent(vm: LibraryViewModel, cat: SettingsCateg
         SettingsCategory.PERFORMANCE -> {
             Section("Rendering") {
                 SwitchRow("GPU map renderer", s.gpuMaps, "Draws maps on the GPU (Pokémon Essentials). Turn off if map tiles look wrong") { v -> onChange { it.copy(gpuMaps = v) } }
-                SwitchRow("60 FPS (RPG Maker XP)", s.force60, "Runs 40 FPS games at 60. Essentials keeps walking speed; some animations and text play faster") { v -> onChange { it.copy(force60 = v) } }
+                SwitchRow("60 FPS (RPG Maker XP)", s.force60, "Runs 40 FPS games at 60. Walking and event waits keep their timing; some animations play faster. Turn off if a cutscene looks out of sync") { v -> onChange { it.copy(force60 = v) } }
                 SwitchRow("VSync", s.vsync, "Used only when the screen can show the game's frame rate evenly") { v -> onChange { it.copy(vsync = v) } }
                 SwitchRow("Frame skip when slow", s.frameSkip) { v -> onChange { it.copy(frameSkip = v) } }
                 ChoiceRow("Frame-rate cap", s.fixedFramerate, listOf(0, 30, 40, 60, 120), { if (it == 0) "Game default" else "$it FPS" }) { v -> onChange { it.copy(fixedFramerate = v) } }
