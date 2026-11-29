@@ -2952,6 +2952,7 @@ module Yami
       out << "\n== Sprites alive: #{(ObjectSpace.each_object(::Sprite).count { |s| !(s.disposed? rescue true) } rescue "?")}" \
              "   Bitmaps alive: #{(ObjectSpace.each_object(::Bitmap).count { |b| !(b.disposed? rescue true) } rescue "?")}"
 
+      out << "\n== " + Yami::LoopWatch.dump("Last lines run in the map scene / main loop (oldest first)").sub(/\A/, "") unless Yami::LoopWatch::RING.empty?
       out << "\n== Recent errors raised in the game (including handled ones)"
       out.concat(Yami::RAISED.map { |e, m, at| "  #{e}: #{m}\n      at #{at}" }) if defined?(Yami::RAISED)
 
@@ -3048,6 +3049,89 @@ begin
 rescue StandardError
 end
 
+# -----------------------------------------------------------------------------
+# Which line left the main loop? Line tracing on just the methods that run the
+# game's main loop: every Scene_Map method and the top-level functions of the
+# Main script. Keeps the last lines run; when the loop ends (or a throw jumps
+# out of it) they are written to the log with the game's own source code.
+# -----------------------------------------------------------------------------
+module Yami
+  module LoopWatch
+    RING = []
+    module_function
+
+    def record(path, line)
+      last = RING[-1]
+      if last && last[0] == path && last[1] == line
+        last[2] += 1
+      else
+        RING << [path, line, 1]
+        RING.shift while RING.size > 50
+      end
+    end
+
+    def install
+      targets = []
+      if defined?(::Scene_Map)
+        (::Scene_Map.instance_methods(false) + ::Scene_Map.private_instance_methods(false)).uniq.each do |m|
+          um = ::Scene_Map.instance_method(m)
+          targets << um if um.source_location && um.source_location[0] !~ /yami_/
+        end
+      end
+      Object.private_instance_methods(false).each do |m|
+        um = (Object.instance_method(m) rescue next)
+        loc = um.source_location
+        targets << um if loc && loc[0] =~ /main/i && loc[0] !~ /yami_/
+      end
+      n = 0
+      targets.each do |um|
+        tp = TracePoint.new(:line) { |t| record(t.path, t.lineno) }
+        begin
+          tp.enable(target: um)
+          n += 1
+        rescue StandardError, ArgumentError
+        end
+      end
+      Yami.log("loop watch: tracing #{n} methods of the map scene and the main loop")
+    rescue StandardError => e
+      Yami.log("loop watch unavailable: #{e.class}: #{e.message}")
+    end
+
+    # the game's script files, by base name (they are .rb files on disk)
+    def source_line(path, line)
+      @files ||= {}
+      key = File.basename(path.to_s)
+      @files[key] ||= begin
+        f = [path.to_s, *Dir.glob("{Data,Scripts,Data/Scripts,*}/**/#{key}").first(1)].find { |c| File.file?(c) }
+        f ? File.readlines(f) : []
+      rescue StandardError
+        []
+      end
+      @files[key][line - 1].to_s.strip[0, 140]
+    end
+
+    def dump(title)
+      return "" if RING.empty?
+      lines = RING.last(30).map do |path, line, count|
+        "    #{File.basename(path.to_s)}:#{line}#{count > 1 ? " (x#{count})" : ""}  #{source_line(path, line)}"
+      end
+      "#{title}\n#{lines.join("\n")}"
+    end
+  end
+end
+Yami.once_when(-> { defined?(::Scene_Map) && $scene }) { Yami::LoopWatch.install }
+
+# a throw jumps out of loops without an error: say where it went
+module Kernel
+  yami_throw = instance_method(:throw)
+  define_method(:throw) do |*a|
+    where = (caller(1, 4) || []).map { |c| c.sub(/:in .*/, "").sub(%r{\A.*/}, "") }.join(" < ")
+    Yami.log_once("throw:#{a[0].inspect}:#{where}", "game threw #{a[0].inspect} at #{where}") rescue nil
+    yami_throw.bind_call(self, *a)
+  end
+  private :throw
+end
+
 # However the game's scripts end (main loop left because $scene became nil,
 # an exception, exit), say how, with the scene and the last error.
 #
@@ -3065,6 +3149,8 @@ at_exit do
   line = "#{how}; scene #{$scene.class}#{where.empty? ? "" : " at #{where}"}"
   Yami.log("game scripts ended: #{line}") rescue nil
   Yami.log("  last exceptions raised in the game:\n    #{Yami.raised_summary}") rescue nil unless Yami::RAISED.empty?
+  loopdump = (Yami::LoopWatch.dump("  last lines run in the map scene / main loop (oldest first):") rescue "")
+  Yami.log(loopdump) unless loopdump.empty?
 
   qf = ENV["YAMI_QUIT_FILE"]
   player_quit = qf && !qf.empty? && File.exist?(qf)
@@ -3073,9 +3159,20 @@ at_exit do
     resumes += 1
     Yami.log("main loop stopped with #{$scene.class} still running (not a quit): continuing the game (#{resumes})") rescue nil
     Yami::RAISED.clear
+    quick = 0
     begin
-      $scene.main while $scene && !(qf && File.exist?(qf))
+      while $scene && !(qf && File.exist?(qf))
+        f0 = Yami.frame_no
+        $scene.main
+        # a scene that ends again at once, over and over, can't be kept alive
+        quick = Yami.frame_no - f0 <= 2 ? quick + 1 : 0
+        break if quick >= 3
+      end
     rescue SystemExit
+      break
+    end
+    if quick >= 3
+      Yami.log("  the scene keeps ending at once: letting the game close") rescue nil
       break
     end
     player_quit = qf && File.exist?(qf)
@@ -3088,7 +3185,8 @@ at_exit do
   # (a game quitting from its own menu clears $scene: nothing to report)
   unless player_quit || (err.nil? && $scene.nil?)
     f = ENV["YAMI_SELF_EXIT_FILE"]
-    note = line + (Yami::RAISED.empty? ? "" : "\nLast exceptions: #{Yami.raised_summary}")
+    note = line + (Yami::RAISED.empty? ? "" : "\nLast exceptions: #{Yami.raised_summary}") +
+           (loopdump.empty? ? "" : "\n#{loopdump}")
     (IO.write(f, note) if f && !f.empty?) rescue nil
   end
 end
