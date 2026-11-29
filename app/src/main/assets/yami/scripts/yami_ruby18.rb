@@ -154,6 +154,46 @@ module Yami
     # 1.8 result: the proc returns the value. Arity/parameters are preserved
     # (Essentials' events dispatch on callback.arity); lambda and Proc.new
     # are untouched.
+    RET_CACHE = {}
+    # does the block (or a block inside it) contain a `return`?
+    def self.returns?(body)
+      key = body.source_location
+      return RET_CACHE[key] if key && RET_CACHE.key?(key)
+      found = begin
+        walk = lambda { |t| t.is_a?(Array) && (t == [:throw, 1] || t.any? { |x| walk.(x) }) }
+        walk.(RubyVM::InstructionSequence.of(body).to_a)
+      rescue StandardError
+        false
+      end
+      RET_CACHE[key] = found if key
+      found
+    end
+
+    @n = 0
+    # the block as a method of the same object (same self, same closure):
+    # `return` then leaves just this method
+    def self.as_method(body)
+      recv = body.binding.receiver
+      name = :"__yami_proc18_#{@n += 1}"
+      recv.singleton_class.send(:define_method, name, &body)
+      recv.singleton_class.send(:private, name)
+      recv.method(name)
+    rescue StandardError, TypeError
+      nil
+    end
+
+    # a plain proc's lenient arguments, for a method's strict ones:
+    # one array spread over several parameters, extras dropped, missing = nil
+    def self.proc_args(params, a)
+      lead = params.count { |t, _| t == :req || t == :opt }
+      req = params.count { |t, _| t == :req }
+      rest = params.any? { |t, _| t == :rest }
+      a = a[0].to_ary if a.size == 1 && (lead > 1 || (lead >= 1 && rest)) && a[0].respond_to?(:to_ary)
+      a = a.first(lead) unless rest
+      a += [nil] * (req - a.size) if a.size < req
+      a
+    end
+
     def self.install_proc18
       return if Kernel.private_method_defined?(:yami_proc19)
       Kernel.module_eval do
@@ -162,6 +202,20 @@ module Yami
         def proc(&body)
           return yami_proc19 unless body # raises as Ruby 3 does without a block
           return body if body.lambda?
+          # A `return` in it would leave the method the block was written in;
+          # for scripts loaded inside a still-running method (Xenoverse: the
+          # whole game runs inside load_scripts_from_folder) that silently
+          # ends the game. Ruby 1.8 returned from the proc: make it a method.
+          if ::Yami::Ruby18.returns?(body) && (m = ::Yami::Ruby18.as_method(body))
+            arity = body.arity
+            params = body.parameters
+            shape = m.parameters   # the method's (strict) view: required vs optional
+            wrapped = ::Proc.new { |*a, &blk| m.call(*::Yami::Ruby18.proc_args(shape, a), &blk) }
+            wrapped.define_singleton_method(:arity) { arity }
+            wrapped.define_singleton_method(:parameters) { params }
+            wrapped.define_singleton_method(:source_location) { body.source_location }
+            return wrapped
+          end
           wrapped = ::Proc.new do |*a, &blk|
             begin
               body.call(*a, &blk)

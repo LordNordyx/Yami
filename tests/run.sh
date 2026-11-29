@@ -48,6 +48,9 @@ echo "== player features: instant text, cheats, minimap"
 echo "== Essentials WeakRef under Ruby 3"
 ( LC_ALL=C.UTF-8 ruby "$HERE/ruby/weakref.rb" 2>/dev/null | grep -v '^\[yami' )
 
+echo "== Ruby 1.8 proc return"
+( LC_ALL=C.UTF-8 ruby "$HERE/ruby/proc18_return.rb" 2>/dev/null | grep -v '^\[yami' )
+
 echo "== loop watch"
 ( LC_ALL=C.UTF-8 timeout 60 ruby "$HERE/ruby/loop_watch.rb" 2>/dev/null | grep -v '^\[yami' )
 

@@ -121,7 +121,7 @@ check "next / break-free results", [1, 2, 3].map(&proc { |x| next x + 1 }) == [2
 def yami_t_nested; proc { [1, 2].each { |x| return x * 10 if x == 2 }; :none }; end
 check "return from nested block inside a proc", yami_t_nested.call == 20
 def yami_t_live; p2 = proc { return :inner }; v = p2.call; [:after, v]; end
-check "return while the defining method is still running behaves like Ruby 3 (no crash)", yami_t_live == :inner
+check "return while the defining method is still running returns from the proc only, as in Ruby 1.8", yami_t_live == [:after, :inner]
 check "proc without a block still raises", (begin; proc; false; rescue ArgumentError; true; end)
 check "no message boxes", $msgboxes == 0
 puts($fails.zero? ? "ALL PASS" : "#{$fails} FAILED")
