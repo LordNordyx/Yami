@@ -2655,8 +2655,16 @@ begin
   TracePoint.new(:raise) do |tp|
     e = tp.raised_exception
     next if e.is_a?(SystemExit)
-    Yami::RAISED << [e.class.to_s, e.message.to_s[0, 120], "#{File.basename(tp.path.to_s)}:#{tp.lineno}"]
-    Yami::RAISED.shift while Yami::RAISED.size > 6
+    # routine: Windows-style "is a folder" / missing-file answers that file
+    # probing code expects and handles
+    next if defined?(Yami::DirAsFileError) && e.is_a?(Yami::DirAsFileError)
+    next if e.is_a?(Errno::ENOENT) && tp.path.to_s.include?("yami_")
+    at = (caller(2, 3) || []).map { |c| c.sub(/:in .*/, "").sub(%r{\A.*/}, "") }
+    at.unshift("#{File.basename(tp.path.to_s)}:#{tp.lineno}")
+    entry = [e.class.to_s, e.message.to_s[0, 120], at.uniq.join(" < ")]
+    Yami::RAISED.delete_if { |x| x[0] == entry[0] && x[2] == entry[2] }   # each distinct error once, latest last
+    Yami::RAISED << entry
+    Yami::RAISED.shift while Yami::RAISED.size > 10
   end.enable
 rescue StandardError
 end

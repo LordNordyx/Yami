@@ -49,6 +49,8 @@ module YamiWin32
     getdesktopwindow getfocus getparent getmodulehandle loadlibrary setwindowtext
     setcursorpos systemparametersinfo setfocus
     shellexecute winexec createprocess
+    shgetknownfolderpath cotaskmemfree getcurrentprocess setpriorityclass lstrlenw
+    regopenkeyex regqueryvalueex regclosekey
   ].freeze
 
   module_function
@@ -75,6 +77,27 @@ module YamiWin32
     end
     sc = VK[vk]
     sc ? pressed?(states, sc) : false
+  end
+
+  # A little pretend memory: strings Windows would hand back as pointers
+  # (SHGetKnownFolderPath) live here, and RtlMoveMemory reads them back.
+  MEM = {}
+  @next_addr = 0x7A00_0000
+
+  def alloc(bytes)
+    addr = @next_addr
+    @next_addr += (bytes.bytesize + 64) & ~15
+    MEM[addr] = bytes.b
+    addr
+  end
+
+  def peek(addr, n)
+    MEM.each do |base, data|
+      next unless addr >= base && addr < base + data.bytesize
+      off = addr - base
+      return data.byteslice(off, n).to_s.ljust(n, "\0")
+    end
+    nil
   end
 
   # Write bytes into a caller-provided buffer string, in place.
@@ -222,7 +245,11 @@ module YamiWin32
       [u.bytesize, args[5].to_i].min
     when "rtlmovememory", "copymemory"
       dst, src, n = args
-      fill(dst, src.b.byteslice(0, n.to_i).to_s) if dst.is_a?(String) && src.is_a?(String)
+      if dst.is_a?(String) && src.is_a?(String)
+        fill(dst, src.b.byteslice(0, n.to_i).to_s)
+      elsif dst.is_a?(String) && src.is_a?(Integer) && (bytes = peek(src, n.to_i))
+        fill(dst, bytes)                      # reading memory Yami handed out
+      end
       0
     when "lstrlen", "lstrlena" then cstr(args[0]).bytesize
     when "lstrcpy", "lstrcpya"
@@ -270,6 +297,20 @@ module YamiWin32
       fill(args[0], "Player\0"); 1
     when "getmodulefilename"
       fill(args[1], "Game.exe\0"); 8
+    when "shgetknownfolderpath"
+      # (guid, flags, token, &PWSTR): Saved Games, Documents, AppData... all
+      # mean "where the game keeps its files": the game's save folder, handed
+      # out as a pointer the game then reads with RtlMoveMemory/lstrlenW.
+      addr = alloc((save_dir.to_s.encode(Encoding::UTF_16LE) + "\0".encode(Encoding::UTF_16LE)).b)
+      fill(args[3], args[3].is_a?(String) && args[3].bytesize >= 8 ? [addr].pack("Q<") : [addr].pack("V"))
+      0
+    when "cotaskmemfree" then 0
+    when "getcurrentprocess" then -1         # the pseudo-handle Windows returns
+    when "setpriorityclass" then 1
+    when "regopenkeyex", "regqueryvalueex" then 2   # ERROR_FILE_NOT_FOUND: no registry here
+    when "regclosekey" then 0
+    when "lstrlenw"
+      (bytes = args[0].is_a?(Integer) ? peek(args[0], 4096) : args[0].to_s.b) ? (bytes.b.scan(/../m).index("\0\0".b) || bytes.bytesize / 2) : 0
     when "shgetfolderpath", "shgetspecialfolderpath"
       # (hwnd, csidl, token, flags, path) / (hwnd, path, csidl, create)
       buf = name == "shgetfolderpath" ? args[4] : args[1]
@@ -358,6 +399,7 @@ begin
   yami_home = ENV["YAMI_DATA_DIR"].to_s if yami_home.empty?
   yami_home = Dir.pwd if yami_home.empty?
   yami_tmp = File.join(yami_home, "Temp")
+  Dir.mkdir(yami_home) unless File.directory?(yami_home)
   Dir.mkdir(yami_tmp) unless File.directory?(yami_tmp)
   %w[TEMP TMP].each { |k| ENV[k] = yami_tmp if ENV[k].to_s.empty? || !File.directory?(ENV[k]) }
   %w[APPDATA LOCALAPPDATA USERPROFILE HOMEPATH].each { |k| ENV[k] = yami_home if ENV[k].to_s.empty? }
@@ -455,9 +497,32 @@ module Yami
 
     # The real path for f, matching each part case-insensitively when the
     # exact name doesn't exist. Unresolvable parts are kept as given.
+    ANDROID_ROOTS = %w[storage sdcard data mnt tmp proc sys system dev vendor apex odm product cache].freeze
+
+    # A Windows path built from a folder Windows would have supplied (empty on
+    # Android: "" + "/Saved Games/..." or "/") lands at the device root, which
+    # apps can't use: keep it inside the game's save folder instead.
+    def rebase_root(s)
+      return s unless s.is_a?(String) && s.start_with?("/")
+      top = s.split("/")[1].to_s
+      return s if ANDROID_ROOTS.include?(top)
+      @root_ok ||= {}
+      return s if !top.empty? && (@root_ok.key?(top) ? @root_ok[top] : (@root_ok[top] = ORIG[:exist].call("/#{top}")))
+      home = Yami.cfg("save_dir").to_s
+      return s if home.empty? || s.start_with?(home)
+      r = File.join(home, s)
+      @rooted ||= {}
+      unless @rooted[top]
+        @rooted[top] = true
+        at = (caller(3, 2) || []).map { |c| c.sub(/:in .*/, "").sub(%r{\A.*/}, "") }.join(" < ")
+        Yami.log("path at the device root #{s.inspect} -> #{r} (#{at})") rescue nil
+      end
+      r
+    end
+
     def resolve(f)
       return f unless path_arg?(f)
-      s = norm(f)
+      s = rebase_root(norm(f))
       return s if s.empty?
       key = s.is_a?(String) ? s : s.to_s
       hit = @resolved[key]
