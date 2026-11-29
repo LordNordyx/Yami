@@ -364,8 +364,15 @@ class PlayerActivity : SDLActivity(), InputManager.InputDeviceListener {
                     putExtra(Intent.EXTRA_SUBJECT, "Yami problem report · ${game?.title ?: ""}")
                     if (uris.size > 1) putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris) else putExtra(Intent.EXTRA_STREAM, uris[0])
                     addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    clipData = android.content.ClipData.newRawUri("report", uris[0]).apply {
+                        uris.drop(1).forEach { addItem(android.content.ClipData.Item(it)) }
+                    }
                 }
-                runCatching { startActivity(Intent.createChooser(send, "Send the problem report")) }
+                val chooser = Intent.createChooser(send, "Send the problem report").apply {
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    clipData = send.clipData
+                }
+                runCatching { startActivity(chooser) }
                     .onFailure { Toast.makeText(this, "Report saved: ${txt.name}", Toast.LENGTH_LONG).show() }
             }
         }.start()

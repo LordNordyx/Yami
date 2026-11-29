@@ -3038,7 +3038,14 @@ begin
     # routine: Windows-style "is a folder" / missing-file answers that file
     # probing code expects and handles
     next if defined?(Yami::DirAsFileError) && e.is_a?(Yami::DirAsFileError)
-    next if tp.path.to_s.include?("yami_") && !e.is_a?(NoMethodError)   # Yami's own (handled) probing
+    path = tp.path.to_s
+    next if path.start_with?("<internal:")
+    # only Yami's own probes that it handles itself; an error passing *through*
+    # a Yami wrapper (a picture or file the game asked for) is the game's
+    if path.include?("yami_")
+      next if e.is_a?(SystemCallError) && (caller(2, 2) || []).join.include?("yami_win32")
+      next if e.is_a?(RangeError) || e.is_a?(ArgumentError)
+    end
     at = (caller(2, 8) || []).map { |c| c.sub(/:in .*/, "").sub(%r{\A.*/}, "") }
     at.unshift("#{File.basename(tp.path.to_s)}:#{tp.lineno}")
     entry = [e.class.to_s, e.message.to_s[0, 120], at.uniq.join(" < ")]
@@ -3102,7 +3109,11 @@ module Yami
       @files ||= {}
       key = File.basename(path.to_s)
       @files[key] ||= begin
-        f = [path.to_s, *Dir.glob("{Data,Scripts,Data/Scripts,*}/**/#{key}").first(1)].find { |c| File.file?(c) }
+        @dirs ||= begin
+          main = Dir.glob("{*,*/*}/*[Mm]ain.rb").first     # where the game keeps its .rb scripts
+          [".", main && File.dirname(main), "Scripts", "Data/Scripts", "Data"].compact.uniq
+        end
+        f = [path.to_s, *@dirs.map { |d| File.join(d, key) }].find { |c| File.file?(c) }
         f ? File.readlines(f) : []
       rescue StandardError
         []
@@ -3130,6 +3141,13 @@ module Kernel
     yami_throw.bind_call(self, *a)
   end
   private :throw
+end
+
+yami_kthrow = Kernel.method(:throw)
+Kernel.define_singleton_method(:throw) do |*a|
+  where = (caller(1, 4) || []).map { |c| c.sub(/:in .*/, "").sub(%r{\A.*/}, "") }.join(" < ")
+  Yami.log_once("kthrow:#{a[0].inspect}:#{where}", "game threw #{a[0].inspect} at #{where}") rescue nil
+  yami_kthrow.call(*a)
 end
 
 # However the game's scripts end (main loop left because $scene became nil,

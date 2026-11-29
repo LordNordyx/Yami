@@ -79,6 +79,26 @@ module YamiWin32
     sc ? pressed?(states, sc) : false
   end
 
+  # "Graphics/Characters/Boy_Walk" -> "graphics/characters/boy_walk.PNG" if
+  # that is what's on disk: what Windows would open. nil if nothing matches.
+  IMAGE_EXT = %w[.png .gif .bmp .jpg .jpeg].freeze
+  def find_picture(path)
+    parts = path.to_s.tr("\\", "/").split("/").reject(&:empty?)
+    return nil if parts.empty?
+    dir = path.start_with?("/") ? "/" : "."
+    parts[0..-2].each do |seg|
+      hit = (Dir.children(dir) rescue []).find { |c| c.casecmp?(seg) }
+      return nil unless hit
+      dir = dir == "." ? hit : File.join(dir, hit)
+    end
+    want = parts[-1].downcase
+    hit = (Dir.children(dir) rescue []).find do |c|
+      d = c.downcase
+      d == want ? File.file?(File.join(dir, c)) : IMAGE_EXT.any? { |x| d == want + x }
+    end
+    hit && (dir == "." ? hit : File.join(dir, hit))
+  end
+
   # A little pretend memory: strings Windows would hand back as pointers
   # (SHGetKnownFolderPath) live here, and RtlMoveMemory reads them back.
   MEM = {}
@@ -700,10 +720,18 @@ if defined?(Bitmap)
     yami_orig_init = instance_method(:initialize)
     define_method(:initialize) do |*a, &b|
       yami_orig_init.bind_call(self, *a, &b)
-    rescue StandardError
+    rescue StandardError => e
       p = a[0]
-      raise unless a.size == 1 && p.is_a?(String) &&
-                   (p.empty? || p.end_with?("/", "\\") || (File.directory?(p) rescue false))
+      unless a.size == 1 && p.is_a?(String) &&
+             (p.empty? || p.end_with?("/", "\\") || (File.directory?(p) rescue false))
+        # Windows would have found it: any case, any image extension
+        if p.is_a?(String) && (alt = YamiWin32.find_picture(p))
+          Yami.log_once("bitmap-alt:#{p}", "picture #{p.inspect} found as #{alt.inspect} (case/extension as on Windows)") rescue nil
+          return yami_orig_init.bind_call(self, alt)
+        end
+        Yami.log_once("bitmap-fail:#{p}", "picture failed to load: #{p.inspect} (#{e.class}: #{e.message.to_s[0, 100]})") rescue nil if p.is_a?(String)
+        raise
+      end
       Yami.log_once("folder-bitmap:#{p}", "Bitmap.new(#{p.inspect}) is a folder (an event with no picture): empty bitmap, as on Windows") rescue nil
       yami_orig_init.bind_call(self, 32, 32)
     end
