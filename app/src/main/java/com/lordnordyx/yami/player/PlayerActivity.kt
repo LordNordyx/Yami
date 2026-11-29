@@ -347,7 +347,7 @@ class PlayerActivity : SDLActivity(), InputManager.InputDeviceListener {
                 txt.writeText(buildString {
                     append(File(txtPath).takeIf { it.exists() }?.readText() ?: "(the game's part of the report is missing)\n")
                     append("\n\n")
-                    append(CrashReports.sessionLog(this@PlayerActivity))
+                    append(CrashReports.sessionLog(this@PlayerActivity, withReport = false))
                 })
             }
             val png = File(pngPath).takeIf { pngPath.isNotEmpty() && it.exists() }?.let { src ->

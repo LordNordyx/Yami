@@ -128,10 +128,21 @@ object CrashReports {
     }
 
     /** Current engine output + system log, for problems that aren't crashes (hangs, black screen). */
-    fun sessionLog(ctx: Context): String = buildString {
+    /** The newest "Report a problem" text of this game, if it's from the last hour. */
+    private fun latestReport(ctx: Context): String? {
+        val id = runCatching { marker(ctx).readLines().firstOrNull() }.getOrNull()
+        val roots = File(ctx.filesDir, "saves").listFiles().orEmpty().filter { id == null || it.name == id }
+        val f = roots.flatMap { File(it, ".reports").listFiles { x -> x.name.endsWith(".txt") }.orEmpty().toList() }
+            .maxByOrNull { it.lastModified() } ?: return null
+        if (System.currentTimeMillis() - f.lastModified() > 3_600_000) return null
+        return runCatching { f.readText() }.getOrNull()
+    }
+
+    fun sessionLog(ctx: Context, withReport: Boolean = true): String = buildString {
         appendLine("Yami session log")
         appendLine("App ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE}) · ${Build.MANUFACTURER} ${Build.MODEL} · Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})")
         marker(ctx).takeIf { it.exists() }?.readLines()?.getOrNull(1)?.let { appendLine("Game: $it") }
+        if (withReport) latestReport(ctx)?.let { appendLine("\n== Latest problem report (Report a problem) =="); appendLine(it.trim()) }
         engineExit(ctx, 0)?.let { appendLine("\n== Last time the game stopped (Android) =="); appendLine(it.first) }
         nativeCrash(ctx).takeIf { it.exists() && it.length() > 0 }?.let { appendLine("\n== Native crash =="); appendLine(it.readText().trim()) }
         previousLog(ctx).takeIf { it.exists() }?.readLines()?.let(::quiet)?.takeLast(60)?.joinToString("\n")?.takeIf { it.isNotBlank() }?.let {
@@ -141,11 +152,13 @@ object CrashReports {
         appendLine("\n== Engine output ==")
         appendLine(engineLog(ctx).takeIf { it.exists() }?.readLines()?.let(::quiet)?.takeLast(200)?.joinToString("\n")?.ifBlank { null } ?: "(empty)")
         appendLine("\n== System log ==")
-        appendLine(readLogcat().trim())
+        appendLine(readLogcat().lineSequence()
+            .filterNot { it.contains("yami-watchdog") && !it.contains("unresponsive") && !it.contains("recovered") }
+            .joinToString("\n").trim())
     }
 
     /** Without Ruby's harmless redefinition warnings, which bury everything else. */
-    private val noise = Regex("warning: (already initialized constant|previous definition of|key .* is duplicated)")
+    private val noise = Regex("warning: (already initialized constant|previous definition of|key .* is duplicated)|^\\s+at (android|java|com\\.android|dalvik|org\\.libsdl|com\\.lordnordyx)\\.|^\\s+\"[^\"]+\" (RUNNABLE|WAITING|TIMED_WAITING|BLOCKED)")
     private fun quiet(lines: List<String>) = lines.filterNot { noise.containsMatchIn(it) }
 
     /**
