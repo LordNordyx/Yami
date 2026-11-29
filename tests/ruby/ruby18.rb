@@ -120,7 +120,7 @@ check "precondition: plain Ruby 3 raises LocalJumpError here", unwrapped == "lje
 check "next / break-free results", [1, 2, 3].map(&proc { |x| next x + 1 }) == [2, 3, 4]
 def yami_t_nested; proc { [1, 2].each { |x| return x * 10 if x == 2 }; :none }; end
 check "return from nested block inside a proc", yami_t_nested.call == 20
-def yami_t_live; p2 = proc { return :inner }; v = p2.call; [:after, v]; end
+eval("def yami_t_live; p2 = proc { return :inner }; v = p2.call; [:after, v]; end", binding, "045_Script.rb")   # as a game script is loaded
 check "return while the defining method is still running returns from the proc only, as in Ruby 1.8", yami_t_live == [:after, :inner]
 check "proc without a block still raises", (begin; proc; false; rescue ArgumentError; true; end)
 check "no message boxes", $msgboxes == 0

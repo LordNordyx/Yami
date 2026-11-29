@@ -156,15 +156,24 @@ module Yami
     # are untouched.
     RET_CACHE = {}
     # does the block (or a block inside it) contain a `return`?
+    # Only the game's own scripts (loaded under relative names: "Main",
+    # "048_Scene_Map.rb"), never Ruby's library or Yami; and not when the block
+    # uses `yield` (a method can't reach the original block).
     def self.returns?(body)
       key = body.source_location
       return RET_CACHE[key] if key && RET_CACHE.key?(key)
-      found = begin
-        walk = lambda { |t| t.is_a?(Array) && (t == [:throw, 1] || t.any? { |x| walk.(x) }) }
-        walk.(RubyVM::InstructionSequence.of(body).to_a)
-      rescue StandardError
-        false
-      end
+      file = key ? key[0].to_s : ""
+      found = if file.start_with?("/", "<") || file.include?("yami_") || file =~ /\A[A-Za-z]:[\\\/]/
+                false
+              else
+                begin
+                  code = RubyVM::InstructionSequence.of(body).to_a
+                  has = lambda { |t, op| t.is_a?(Array) && ((t[0] == op && (op != :throw || t[1] == 1)) || t.any? { |x| has.(x, op) }) }
+                  has.(code, :throw) && !has.(code, :invokeblock)
+                rescue StandardError
+                  false
+                end
+              end
       RET_CACHE[key] = found if key
       found
     end
