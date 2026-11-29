@@ -2755,7 +2755,7 @@ module Yami
       alive = k.method_defined?(:weakref_alive?) ? k.instance_method(:weakref_alive?) : nil
       k.send(:define_method, :__getobj__) do
         begin
-          get.bind_call(self)
+          Yami.quiet { get.bind_call(self) }
         rescue RangeError, StandardError => e
           raise unless e.is_a?(RangeError) || e.class.name.to_s =~ /RefError/
           nil
@@ -2765,7 +2765,7 @@ module Yami
         id = instance_variable_get(:@__id)
         if id
           begin
-            o = ObjectSpace._id2ref(id)
+            o = Yami.quiet { ObjectSpace._id2ref(id) }
             next false if o.respond_to?(:disposed?) && o.disposed?
           rescue RangeError, ArgumentError
             next false
@@ -3027,6 +3027,16 @@ end
 module Yami
   RAISED = []
   RAISED_PAUSED = [false]   # while Yami looks around (problem report)
+  QUIET = [0]
+  # Yami's own checks that expect to fail sometimes (and handle it): their
+  # errors aren't the game's and stay out of the list. Everything else -
+  # wherever it is raised - is recorded.
+  def self.quiet
+    QUIET[0] += 1
+    yield
+  ensure
+    QUIET[0] -= 1
+  end
   def self.raised_summary
     RAISED.map { |e, m, at| "#{e}: #{m} at #{at}" }.join("\n    ")
   end
@@ -3034,18 +3044,12 @@ end
 begin
   TracePoint.new(:raise) do |tp|
     e = tp.raised_exception
-    next if e.is_a?(SystemExit) || Yami::RAISED_PAUSED[0]
+    next if e.is_a?(SystemExit) || Yami::RAISED_PAUSED[0] || Yami::QUIET[0] > 0
     # routine: Windows-style "is a folder" / missing-file answers that file
     # probing code expects and handles
     next if defined?(Yami::DirAsFileError) && e.is_a?(Yami::DirAsFileError)
     path = tp.path.to_s
     next if path.start_with?("<internal:")
-    # only Yami's own probes that it handles itself; an error passing *through*
-    # a Yami wrapper (a picture or file the game asked for) is the game's
-    if path.include?("yami_")
-      next if e.is_a?(SystemCallError) && (caller(2, 2) || []).join.include?("yami_win32")
-      next if e.is_a?(RangeError) || e.is_a?(ArgumentError)
-    end
     at = (caller(2, 8) || []).map { |c| c.sub(/:in .*/, "").sub(%r{\A.*/}, "") }
     at.unshift("#{File.basename(tp.path.to_s)}:#{tp.lineno}")
     entry = [e.class.to_s, e.message.to_s[0, 120], at.uniq.join(" < ")]
@@ -3073,7 +3077,7 @@ module Yami
         last[2] += 1
       else
         RING << [path, line, 1]
-        RING.shift while RING.size > 50
+        RING.shift while RING.size > 80
       end
     end
 
@@ -3082,6 +3086,16 @@ module Yami
       if defined?(::Scene_Map)
         (::Scene_Map.instance_methods(false) + ::Scene_Map.private_instance_methods(false)).uniq.each do |m|
           um = ::Scene_Map.instance_method(m)
+          targets << um if um.source_location && um.source_location[0] !~ /yami_/
+        end
+      end
+      # and the map loading under it
+      [["PokemonMapFactory", nil], ["Game_Map", %i[setup initialize]], ["Spriteset_Map", %i[initialize]]].each do |cname, only|
+        next unless Object.const_defined?(cname)
+        k = Object.const_get(cname)
+        ms = only || (k.instance_methods(false) + k.private_instance_methods(false)).uniq
+        ms.each do |m|
+          um = (k.instance_method(m) rescue next)
           targets << um if um.source_location && um.source_location[0] !~ /yami_/
         end
       end
@@ -3094,7 +3108,7 @@ module Yami
       targets.each do |um|
         tp = TracePoint.new(:line) { |t| record(t.path, t.lineno) }
         begin
-          tp.enable(target: um)
+          Yami.quiet { tp.enable(target: um) }
           n += 1
         rescue StandardError, ArgumentError
         end
@@ -3123,7 +3137,7 @@ module Yami
 
     def dump(title)
       return "" if RING.empty?
-      lines = RING.last(30).map do |path, line, count|
+      lines = RING.last(45).map do |path, line, count|
         "    #{File.basename(path.to_s)}:#{line}#{count > 1 ? " (x#{count})" : ""}  #{source_line(path, line)}"
       end
       "#{title}\n#{lines.join("\n")}"

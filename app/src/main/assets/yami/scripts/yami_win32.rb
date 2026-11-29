@@ -87,16 +87,21 @@ module YamiWin32
     return nil if parts.empty?
     dir = path.start_with?("/") ? "/" : "."
     parts[0..-2].each do |seg|
-      hit = (Dir.children(dir) rescue []).find { |c| c.casecmp?(seg) }
+      hit = (YamiWin32.quiet { Dir.children(dir) } rescue []).find { |c| c.casecmp?(seg) }
       return nil unless hit
       dir = dir == "." ? hit : File.join(dir, hit)
     end
     want = parts[-1].downcase
-    hit = (Dir.children(dir) rescue []).find do |c|
+    hit = (YamiWin32.quiet { Dir.children(dir) } rescue []).find do |c|
       d = c.downcase
       d == want ? File.file?(File.join(dir, c)) : IMAGE_EXT.any? { |x| d == want + x }
     end
     hit && (dir == "." ? hit : File.join(dir, hit))
+  end
+
+  # Yami's error list leaves these out (expected, handled); works without it too
+  def quiet(&b)
+    defined?(::Yami) && ::Yami.respond_to?(:quiet) ? ::Yami.quiet(&b) : b.call
   end
 
   # A little pretend memory: strings Windows would hand back as pointers
@@ -506,7 +511,7 @@ module Yami
     # dir -> [exact names, downcased -> real name]; one directory read each
     def listing(dir)
       @cache[dir] ||= begin
-        names = ORIG[:children].call(dir)
+        names = YamiWin32.quiet { ORIG[:children].call(dir) }
         h = {}
         names.each { |n| h[n.downcase] ||= n }
         [names.to_h { |n| [n, true] }, h]
