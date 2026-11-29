@@ -410,6 +410,7 @@ class PlayerActivity : SDLActivity(), InputManager.InputDeviceListener {
     private fun restart() {
         val id = game?.id ?: return
         userQuit = true
+        CrashReports.markPlayerQuit(this)
         recordSession()
         CrashReports.endSession(this)
         startActivity(Intent(this, MainActivity::class.java)
@@ -420,6 +421,7 @@ class PlayerActivity : SDLActivity(), InputManager.InputDeviceListener {
 
     private fun quitToLibrary() {
         userQuit = true
+        CrashReports.markPlayerQuit(this)
         recordSession()
         CrashReports.endSession(this)
         runCatching { SDLActivity.nativeSendQuit() }
@@ -460,6 +462,7 @@ class PlayerActivity : SDLActivity(), InputManager.InputDeviceListener {
     }
 
     override fun onDestroy() {
+        if (isFinishing && userQuit) CrashReports.markPlayerQuit(this)
         // The game restarted itself (started its own Game.exe, then exited): do it for real.
         game?.let { g ->
             val flag = EngineConfig.restartFile(repo.runtimeDir, g.id)

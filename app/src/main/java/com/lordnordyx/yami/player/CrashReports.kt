@@ -26,6 +26,12 @@ object CrashReports {
     private fun javaCrash(ctx: Context) = File(dir(ctx), "java-crash.txt")
     private fun marker(ctx: Context) = File(dir(ctx), "session-running")
     private fun selfExit(ctx: Context) = File(dir(ctx), "self-exit")
+    private fun quitFile(ctx: Context) = File(dir(ctx), "player-quit")
+
+    /** The player is ending the game (quit, restart): the runtime must not keep it alive. */
+    fun markPlayerQuit(ctx: Context) {
+        runCatching { quitFile(ctx).writeText("1") }
+    }
 
     /** The game's own scripts ended the session (not the player): report it like a crash. */
     fun markSelfExit(ctx: Context) {
@@ -53,6 +59,8 @@ object CrashReports {
         // the runtime writes the reason here the moment the game's scripts end
         selfExit(ctx).delete()
         Os.setenv("YAMI_SELF_EXIT_FILE", selfExit(ctx).absolutePath, true)
+        quitFile(ctx).delete()
+        Os.setenv("YAMI_QUIT_FILE", quitFile(ctx).absolutePath, true)
 
         val previous = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { t, e ->

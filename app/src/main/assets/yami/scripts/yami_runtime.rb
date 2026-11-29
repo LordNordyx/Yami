@@ -2642,8 +2642,32 @@ module Kernel
   end
 end
 
+# The last few exceptions raised inside the game, even ones its code (or a
+# Ruby 3 `loop`, which swallows StopIteration) rescues silently: the usual
+# cause of a game that "just closes".
+module Yami
+  RAISED = []
+  def self.raised_summary
+    RAISED.map { |e, m, at| "#{e}: #{m} at #{at}" }.join("\n    ")
+  end
+end
+begin
+  TracePoint.new(:raise) do |tp|
+    e = tp.raised_exception
+    next if e.is_a?(SystemExit)
+    Yami::RAISED << [e.class.to_s, e.message.to_s[0, 120], "#{File.basename(tp.path.to_s)}:#{tp.lineno}"]
+    Yami::RAISED.shift while Yami::RAISED.size > 6
+  end.enable
+rescue StandardError
+end
+
 # However the game's scripts end (main loop left because $scene became nil,
 # an exception, exit), say how, with the scene and the last error.
+#
+# And if the main loop just stopped while a scene is still running, with no
+# exit, no error and no quit from the player, that isn't the game ending: it
+# is a Ruby 3 difference (a swallowed StopIteration ends `loop do`). Keep the
+# scene running instead of closing the game.
 at_exit do
   err = $!
   how = if err.nil? then "main loop ended"
@@ -2653,8 +2677,31 @@ at_exit do
   where = err && err.backtrace ? err.backtrace.first(4).join(" < ") : ""
   line = "#{how}; scene #{$scene.class}#{where.empty? ? "" : " at #{where}"}"
   Yami.log("game scripts ended: #{line}") rescue nil
+  Yami.log("  last exceptions raised in the game:\n    #{Yami.raised_summary}") rescue nil unless Yami::RAISED.empty?
+
+  qf = ENV["YAMI_QUIT_FILE"]
+  player_quit = qf && !qf.empty? && File.exist?(qf)
+  resumes = 0
+  while err.nil? && !player_quit && $scene && $scene.respond_to?(:main) && resumes < 50
+    resumes += 1
+    Yami.log("main loop stopped with #{$scene.class} still running (not a quit): continuing the game (#{resumes})") rescue nil
+    Yami::RAISED.clear
+    begin
+      $scene.main while $scene && !(qf && File.exist?(qf))
+    rescue SystemExit
+      break
+    end
+    player_quit = qf && File.exist?(qf)
+    Yami.log("  ended again: scene #{$scene.class}; last exceptions:\n    #{Yami.raised_summary}") rescue nil
+    line = "main loop ended after #{resumes} resume(s); scene #{$scene.class}"
+  end
+
   # straight to the app, before the engine shuts down (the library is back
   # before the log could be read)
-  f = ENV["YAMI_SELF_EXIT_FILE"]
-  (IO.write(f, line) if f && !f.empty?) rescue nil
+  # (a game quitting from its own menu clears $scene: nothing to report)
+  unless player_quit || (err.nil? && $scene.nil?)
+    f = ENV["YAMI_SELF_EXIT_FILE"]
+    note = line + (Yami::RAISED.empty? ? "" : "\nLast exceptions: #{Yami.raised_summary}")
+    (IO.write(f, note) if f && !f.empty?) rescue nil
+  end
 end
