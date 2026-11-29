@@ -51,6 +51,9 @@ echo "== Essentials WeakRef under Ruby 3"
 echo "== Ruby 1.8 proc return"
 ( LC_ALL=C.UTF-8 ruby "$HERE/ruby/proc18_return.rb" 2>/dev/null | grep -v '^\[yami' )
 
+echo "== problem report"
+( LC_ALL=C.UTF-8 ruby "$HERE/ruby/report.rb" 2>/dev/null | grep -v '^\[yami' )
+
 echo "== loop watch"
 ( LC_ALL=C.UTF-8 timeout 60 ruby "$HERE/ruby/loop_watch.rb" 2>/dev/null | grep -v '^\[yami' )
 

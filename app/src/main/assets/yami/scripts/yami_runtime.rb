@@ -2876,6 +2876,11 @@ module Yami
 
     def character_sprites
       ss = $scene.instance_variable_get(:@spriteset) rescue nil
+      # Essentials keeps one spriteset per loaded map in @spritesets
+      if ss.nil?
+        h = ($scene.instance_variable_get(:@spritesets) rescue nil)
+        ss = h[$game_map.map_id] || h.values.first if h.is_a?(Hash)
+      end
       list = (ss && ss.instance_variable_get(:@character_sprites)) || []
       [ss, list]
     end
@@ -2926,12 +2931,69 @@ module Yami
         out << "  ev #{id} #{nm.to_s[0, 16].inspect} at #{(c.x rescue "?")},#{(c.y rescue "?")} gfx=#{g.inspect} transparent=#{(c.transparent rescue "?")} | #{sprite_line(sp)}"
       end
 
+      out << "\n== Where the game is right now (its own code, innermost first)"
+      begin
+        frames = caller_locations.reject { |l| l.path.to_s =~ /yami_/ || l.path.to_s.start_with?("<") }
+        frames.first(14).each do |l|
+          src = (Yami::LoopWatch.source_line(l.path, l.lineno) rescue "")
+          out << "    #{File.basename(l.path.to_s)}:#{l.lineno} #{l.label}  #{src}"
+        end
+      rescue StandardError => e
+        out << "  (#{e.class})"
+      end
+
+      out << "\n== Events on this map (where each character is and what it is doing)"
+      begin
+        m = $game_map
+        dx = m.display_x.to_f; dy = m.display_y.to_f
+        sw = (Graphics.width rescue 512) * 4; sh = (Graphics.height rescue 384) * 4   # real units: 128 per tile
+        n = 0
+        m.events.keys.sort.each do |id|
+          e = m.events[id]
+          g = (e.character_name rescue "").to_s
+          next if g.empty? && !(e.move_route_forcing rescue false)   # invisible logic events
+          n += 1
+          break out << "  ..." if n > 50
+          rx = (e.real_x rescue 0).to_f; ry = (e.real_y rescue 0).to_f
+          on = rx >= dx - 128 && rx <= dx + sw && ry >= dy - 128 && ry <= dy + sh
+          mr = (e.instance_variable_get(:@move_route) rescue nil)
+          mi = (e.instance_variable_get(:@move_route_index) rescue nil).to_i
+          cmd = (mr && mr.list[mi]) rescue nil
+          nm = (e.instance_variable_get(:@event).name rescue "")
+          out << "  ev #{id} #{nm.to_s[0, 14].inspect} at #{e.x},#{e.y} #{on ? "ON screen" : "off screen"}  gfx=#{g[0, 20].inspect}" \
+                 "#{(e.transparent rescue false) ? " transparent" : ""}#{(e.through rescue false) ? " through" : ""}" \
+                 "#{(e.moving? rescue false) ? " MOVING" : ""}#{(e.move_route_forcing rescue false) ? " forced-route" : ""}" \
+                 "  route #{mi}/#{(mr.list.size rescue "?")}#{cmd ? " next=#{cmd.code}" : ""}" \
+                 "  speed=#{(e.move_speed rescue "?")} freq=#{(e.move_frequency rescue "?")} type=#{(e.move_type rescue "?")}" \
+                 "  wait=#{(e.instance_variable_get(:@wait_count) rescue "?")}#{(e.instance_variable_get(:@starting) rescue false) ? " starting" : ""}"
+        end
+        out << "  camera (display) at tile #{(dx / 128).round(1)},#{(dy / 128).round(1)}; player at #{$game_player.x},#{$game_player.y}"
+      rescue StandardError => e
+        out << "  (#{e.class}: #{e.message.to_s[0, 60]})"
+      end
+
       out << "\n== Running event"
       out << try {
         it = $game_system.map_interpreter
         cmd = (it.instance_variable_get(:@list) || [])[it.instance_variable_get(:@index).to_i]
         "running=#{(it.running? rescue "?")}  #{ivars(it, %w[event_id index wait_count message_waiting move_route_waiting loop_count])}  " \
           "command=#{cmd ? "#{cmd.code} #{short(cmd.parameters, 120)}" : "none"}"
+      }
+      out << try {
+        it = $game_system.map_interpreter
+        list = it.instance_variable_get(:@list) || []
+        i = it.instance_variable_get(:@index).to_i
+        lines = []
+        j = i
+        if list[j] && list[j].code == 355
+          lines << list[j].parameters[0].to_s
+          j += 1
+          while list[j] && list[j].code == 655
+            lines << list[j].parameters[0].to_s
+            j += 1
+          end
+        end
+        lines.empty? ? "" : "  its script:\n" + lines.first(20).map { |l| "    | #{l}" }.join("\n")
       }
       out << "\n== Game_Temp"
       out << try { ivars($game_temp) }
@@ -3063,7 +3125,9 @@ begin
     # happen, with the game's own line, so the cause is there even when the
     # game catches it and shows only its own message ("Script error within
     # event ...") or no report is taken afterwards
-    if Yami::PROGRAM_ERRORS.any? { |k| e.is_a?(k) } && path !~ /yami_/ && !path.start_with?("/") &&
+    # (NameError for a missing constant/variable is how many scripts probe
+    #  for optional parts - routine, not logged; NoMethodError still is)
+    if Yami::PROGRAM_ERRORS.any? { |k| e.is_a?(k) } && (!e.instance_of?(NameError)) && path !~ /yami_/ && !path.start_with?("/") &&
        !Yami::LOGGED_ONCE["err:#{entry[0]}:#{entry[2]}"] && (Yami::PROGRAM_LOGGED[0] += 1) <= 40
       Yami.quiet do
         src = (defined?(Yami::LoopWatch) && Yami::LoopWatch.source_line(path, tp.lineno)) rescue nil
