@@ -686,3 +686,26 @@ File.singleton_class.prepend(Yami::WinFile)
 FileTest.singleton_class.prepend(Yami::WinFileTest)
 Dir.singleton_class.prepend(Yami::WinDir)
 (STDERR.write("[yami] Win32API compatibility layer active\n") rescue nil)
+
+# -----------------------------------------------------------------------------
+# Bitmap.new("Graphics/Characters/"): Essentials builds folder + name for
+# every event, and events with no picture have an empty name. The Windows
+# player hands back an empty bitmap for that; failing instead ("Failed to load
+# the bitmap located at: Graphics/Characters/") breaks the map's sprites and,
+# in Xenoverse, ends the main loop. Only for a folder: real missing files still
+# fail as before.
+# -----------------------------------------------------------------------------
+if defined?(Bitmap)
+  class Bitmap
+    yami_orig_init = instance_method(:initialize)
+    define_method(:initialize) do |*a, &b|
+      yami_orig_init.bind_call(self, *a, &b)
+    rescue StandardError
+      p = a[0]
+      raise unless a.size == 1 && p.is_a?(String) &&
+                   (p.empty? || p.end_with?("/", "\\") || (File.directory?(p) rescue false))
+      Yami.log_once("folder-bitmap:#{p}", "Bitmap.new(#{p.inspect}) is a folder (an event with no picture): empty bitmap, as on Windows") rescue nil
+      yami_orig_init.bind_call(self, 32, 32)
+    end
+  end
+end

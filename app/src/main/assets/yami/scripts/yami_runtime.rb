@@ -59,6 +59,13 @@ module Yami
     STDERR.write(format("[yami %6.2fs] %s\n", t, msg)) rescue nil
   end
 
+  LOGGED_ONCE = {}
+  def log_once(key, msg)
+    return if LOGGED_ONCE[key]
+    LOGGED_ONCE[key] = true
+    log(msg)
+  end
+
   # The game wants to start again (it launched its own Game.exe): the player
   # relaunches it once this run exits.
   def request_restart
@@ -2658,7 +2665,7 @@ begin
     # routine: Windows-style "is a folder" / missing-file answers that file
     # probing code expects and handles
     next if defined?(Yami::DirAsFileError) && e.is_a?(Yami::DirAsFileError)
-    next if e.is_a?(Errno::ENOENT) && tp.path.to_s.include?("yami_")
+    next if e.is_a?(SystemCallError) && tp.path.to_s.include?("yami_")   # Yami's own probing
     at = (caller(2, 3) || []).map { |c| c.sub(/:in .*/, "").sub(%r{\A.*/}, "") }
     at.unshift("#{File.basename(tp.path.to_s)}:#{tp.lineno}")
     entry = [e.class.to_s, e.message.to_s[0, 120], at.uniq.join(" < ")]
