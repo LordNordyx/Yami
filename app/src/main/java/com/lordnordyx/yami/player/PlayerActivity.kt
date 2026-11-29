@@ -68,6 +68,9 @@ class PlayerActivity : SDLActivity(), InputManager.InputDeviceListener {
     private var stateSeq = 0
     private var stateCmd = ""
     private var lastStateMsg = ""
+    private var reportSeq = 0
+    private var reportCmd = ""
+    private var lastReport = ""
     /** Set when the player (not the game) ended the session: quit, restart. */
     private var userQuit = false
     private lateinit var inputConfig: InputConfig
@@ -165,6 +168,10 @@ class PlayerActivity : SDLActivity(), InputManager.InputDeviceListener {
         hideSystemBars()
 
         status = EngineStatus(File(repo.runtimeDir, "status-${g.id}.txt")) { m ->
+            m["report"]?.takeIf { it != lastReport }?.let { r ->
+                lastReport = r
+                shareReport(r)
+            }
             m["state_msg"]?.takeIf { it != lastStateMsg }?.let { msg ->
                 lastStateMsg = msg
                 Toast.makeText(this, msg.substringAfter('|').replaceFirstChar { it.uppercase() }, Toast.LENGTH_SHORT).show()
@@ -327,6 +334,43 @@ class PlayerActivity : SDLActivity(), InputManager.InputDeviceListener {
         slotInfo = slotInfo(stateSlot),
     )
 
+    /**
+     * "stamp|report.txt|screenshot.png" from the runtime: one text file (the
+     * game's insides + the session log) and the screenshot, to the share sheet.
+     */
+    private fun shareReport(r: String) {
+        val (stamp, txtPath, pngPath) = r.split('|').let { Triple(it.getOrNull(0).orEmpty(), it.getOrNull(1).orEmpty(), it.getOrNull(2).orEmpty()) }
+        Thread {
+            val out = File(cacheDir, "exports").apply { mkdirs() }
+            val txt = File(out, "yami-report-$stamp.txt")
+            runCatching {
+                txt.writeText(buildString {
+                    append(File(txtPath).takeIf { it.exists() }?.readText() ?: "(the game's part of the report is missing)\n")
+                    append("\n\n")
+                    append(CrashReports.sessionLog(this@PlayerActivity))
+                })
+            }
+            val png = File(pngPath).takeIf { pngPath.isNotEmpty() && it.exists() }?.let { src ->
+                File(out, "yami-report-$stamp.png").also { runCatching { src.copyTo(it, overwrite = true) } }
+            }
+            val auth = "$packageName.files"
+            val uris = ArrayList<android.net.Uri>().apply {
+                add(androidx.core.content.FileProvider.getUriForFile(this@PlayerActivity, auth, txt))
+                png?.let { add(androidx.core.content.FileProvider.getUriForFile(this@PlayerActivity, auth, it)) }
+            }
+            runOnUiThread {
+                val send = Intent(if (uris.size > 1) Intent.ACTION_SEND_MULTIPLE else Intent.ACTION_SEND).apply {
+                    type = if (uris.size > 1) "*/*" else "text/plain"
+                    putExtra(Intent.EXTRA_SUBJECT, "Yami problem report · ${game?.title ?: ""}")
+                    if (uris.size > 1) putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris) else putExtra(Intent.EXTRA_STREAM, uris[0])
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+                runCatching { startActivity(Intent.createChooser(send, "Send the problem report")) }
+                    .onFailure { Toast.makeText(this, "Report saved: ${txt.name}", Toast.LENGTH_LONG).show() }
+            }
+        }.start()
+    }
+
     /** "Slot 2 · 14:05 · Route 1", or "Slot 2 · empty". */
     private fun slotInfo(n: Int): String {
         val g = game ?: return "Slot $n"
@@ -365,6 +409,7 @@ class PlayerActivity : SDLActivity(), InputManager.InputDeviceListener {
                 appendLine("look_shader=${shader?.absolutePath ?: ""}")
                 appendLine("look_intensity=${settings.shaderIntensity}")
                 if (stateCmd.isNotEmpty()) appendLine("state_cmd=$stateCmd")
+                if (reportCmd.isNotEmpty()) appendLine("report_cmd=$reportCmd")
             })
         }
     }
@@ -399,6 +444,12 @@ class PlayerActivity : SDLActivity(), InputManager.InputDeviceListener {
         when (a) {
             QuickMenuView.Action.LOOK_NEXT, QuickMenuView.Action.LOOK_PREV,
             QuickMenuView.Action.SLOT_NEXT, QuickMenuView.Action.SLOT_PREV -> {}
+            QuickMenuView.Action.REPORT -> {
+                // the game takes the picture on its next frame, with the menu gone
+                reportCmd = "${++reportSeq}-${System.currentTimeMillis()}"
+                writeControl()
+                Toast.makeText(this, "Looking at the game…", Toast.LENGTH_SHORT).show()
+            }
             QuickMenuView.Action.STATE_SAVE, QuickMenuView.Action.STATE_LOAD -> {
                 // the menu closes and the game runs on; the runtime does it on the
                 // next map frame and answers through the status file

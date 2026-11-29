@@ -2072,6 +2072,8 @@ module Yami
         next unless k && v
         if k == "state_cmd"
           Yami::SaveStates.request(v)
+        elsif k == "report_cmd"
+          Yami::Inspector.request(v)
         elsif STATE.key?(k)
           STATE[k] = v == "true"
         elsif LOOK_KEYS.include?(k)
@@ -2777,6 +2779,191 @@ module Yami
 end
 Yami.once_when(-> { Yami::WeakRefFix.game_weakref? }) { Yami::WeakRefFix.install }
 
+# -----------------------------------------------------------------------------
+# "Report a problem": a picture of the game's insides at this moment -
+# screenshot, scene, map, the player and every character with its sprite
+# (drawn or not, and why), the running event, viewports, recent errors - so a
+# problem can be seen, not guessed.
+# -----------------------------------------------------------------------------
+module Yami
+  module Inspector
+    module_function
+
+    def request(v)
+      return if v.to_s.empty? || v == @seq
+      @seq = v
+      @pending = true
+    end
+
+    def tick
+      return unless @pending
+      @pending = false
+      dir = File.join(Yami.cfg("save_dir").to_s, ".reports")
+      Dir.mkdir(dir) unless File.directory?(dir)
+      stamp = Time.now.strftime("%Y%m%d-%H%M%S")
+      txt = File.join(dir, "report-#{stamp}.txt")
+      png = File.join(dir, "report-#{stamp}.png")
+      begin
+        snap = Graphics.snap_to_bitmap
+        snap.to_file(png) if snap.respond_to?(:to_file)
+        snap.dispose
+      rescue StandardError
+        png = ""
+      end
+      Yami::RAISED_PAUSED[0] = true
+      text = begin
+        report
+      ensure
+        Yami::RAISED_PAUSED[0] = false
+      end
+      IO.write(txt, text)
+      Yami.status("report", "#{stamp}|#{txt}|#{png}")
+      Yami.log("problem report written: #{txt}")
+    rescue StandardError => e
+      Yami.log("problem report failed: #{e.class}: #{e.message}")
+    end
+
+    # ---------------------------------------------------------------- helpers
+    def short(v, n = 70)
+      s = case v
+          when nil then "nil"
+          when Bitmap then (v.disposed? ? "Bitmap(disposed)" : "Bitmap #{v.width}x#{v.height}")
+          when Array then v.size > 6 ? "Array(#{v.size})" : "[#{v.map { |x| short(x, 20) }.join(", ")}]"
+          when Hash then "Hash(#{v.size})"
+          when String, Symbol, Numeric, true, false then v.inspect
+          when Rect then "Rect(#{v.x},#{v.y},#{v.width},#{v.height})"
+          when Color, Tone then "#{v.class}(#{v.red.to_i},#{v.green.to_i},#{v.blue.to_i},#{(v.respond_to?(:alpha) ? v.alpha : v.gray).to_i})"
+          else "#<#{v.class}>"
+          end
+      s.length > n ? s[0, n] + "…" : s
+    rescue StandardError
+      "#<#{v.class}>"
+    end
+
+    def ivars(o, only = nil)
+      return "nil" if o.nil?
+      names = o.instance_variables
+      names &= only.map { |x| :"@#{x}" } if only
+      names.map { |iv| "#{iv.to_s.delete("@")}=#{short(o.instance_variable_get(iv))}" }.join("  ")
+    rescue StandardError => e
+      "(#{e.class})"
+    end
+
+    def try
+      yield
+    rescue StandardError, NameError => e
+      "(#{e.class}: #{e.message.to_s[0, 60]})"
+    end
+
+    def sprite_line(sp)
+      return "nil" unless sp
+      return "disposed" if sp.respond_to?(:disposed?) && sp.disposed?
+      bm = sp.bitmap rescue nil
+      vp = sp.viewport rescue nil
+      sr = sp.src_rect rescue nil
+      parts = []
+      parts << "visible=#{sp.visible}" rescue nil
+      parts << "opacity=#{sp.opacity}" rescue nil
+      parts << "xyz=#{sp.x},#{sp.y},#{sp.z}" rescue nil
+      parts << "ox/oy=#{sp.ox},#{sp.oy}" rescue nil
+      parts << "zoom=#{sp.zoom_x.round(2)}x#{sp.zoom_y.round(2)}" rescue nil
+      parts << "bitmap=#{short(bm)}"
+      parts << "src=#{short(sr)}" if sr
+      parts << "blend=#{sp.blend_type}" rescue nil
+      parts << "viewport=#{vp ? "#{short(vp.rect)} z=#{vp.z} visible=#{vp.visible}#{vp.disposed? ? " DISPOSED" : ""}" : "none"}" rescue nil
+      parts.join("  ")
+    end
+
+    def character_sprites
+      ss = $scene.instance_variable_get(:@spriteset) rescue nil
+      list = (ss && ss.instance_variable_get(:@character_sprites)) || []
+      [ss, list]
+    end
+
+    # ----------------------------------------------------------------- report
+    def report
+      out = []
+      out << "Yami problem report · #{Time.now} · frame #{Yami.frame_no} · Graphics.frame_count #{(Graphics.frame_count rescue "?")}"
+      out << "scene: #{$scene.class}   screen #{(Graphics.width rescue "?")}x#{(Graphics.height rescue "?")}   widescreen #{(Yami::Wide.mode rescue "?")}"
+
+      out << "\n== Map"
+      out << try {
+        m = $game_map
+        name = (pbGetMapNameFromId(m.map_id) rescue nil) || ((load_data("Data/MapInfos.rxdata")[m.map_id].name rescue nil))
+        "map #{m.map_id} #{name.inspect}  size #{m.width}x#{m.height}  display #{m.display_x},#{m.display_y}  tileset #{(m.tileset_name rescue "?").inspect}\n" \
+          "autotiles #{(m.autotile_names rescue []).inspect}\n" \
+          "events #{m.events.size}  need_refresh=#{(m.need_refresh rescue "?")}"
+      }
+      out << try { "map factory: #{$MapFactory.maps.map { |mm| mm.map_id }.inspect}" } if defined?($MapFactory) && $MapFactory
+
+      out << "\n== Player ($game_player)"
+      out << try { ivars($game_player) }
+      out << try { "screen_x/y/z = #{$game_player.screen_x},#{$game_player.screen_y},#{$game_player.screen_z(32) rescue $game_player.screen_z}" }
+
+      out << "\n== Sprites of the characters (Spriteset_Map @character_sprites)"
+      ss, list = character_sprites
+      out << "spriteset: #{ss.class}  #{ss ? ivars(ss).split("  ").map { |x| x[/\A\w+/] }.join(" ") : ""}"
+      player_sprites = list.select { |sp| (sp.character rescue nil).equal?($game_player) }
+      out << "player sprites in the list: #{player_sprites.size}"
+      player_sprites.each do |sp|
+        out << "  PLAYER #{sp.class}: #{sprite_line(sp)}"
+        out << "    its variables: #{ivars(sp)}"
+      end
+      others = []
+      ObjectSpace.each_object(::Sprite) do |sp|
+        next if (sp.disposed? rescue true)
+        c = (sp.character rescue nil) if sp.respond_to?(:character)
+        others << sp if c.equal?($game_player) && !player_sprites.include?(sp)
+      end rescue nil
+      others.first(6).each { |sp| out << "  PLAYER (outside the list) #{sp.class}: #{sprite_line(sp)}" }
+      out << "  no sprite anywhere shows the player" if player_sprites.empty? && others.empty?
+      list.first(60).each do |sp|
+        c = (sp.character rescue nil)
+        next if c.equal?($game_player)
+        id = (c.respond_to?(:id) ? c.id : "?") rescue "?"
+        nm = (c.instance_variable_get(:@event).name rescue nil)
+        g = (c.character_name rescue "?")
+        out << "  ev #{id} #{nm.to_s[0, 16].inspect} at #{(c.x rescue "?")},#{(c.y rescue "?")} gfx=#{g.inspect} transparent=#{(c.transparent rescue "?")} | #{sprite_line(sp)}"
+      end
+
+      out << "\n== Running event"
+      out << try {
+        it = $game_system.map_interpreter
+        cmd = (it.instance_variable_get(:@list) || [])[it.instance_variable_get(:@index).to_i]
+        "running=#{(it.running? rescue "?")}  #{ivars(it, %w[event_id index wait_count message_waiting move_route_waiting loop_count])}  " \
+          "command=#{cmd ? "#{cmd.code} #{short(cmd.parameters, 120)}" : "none"}"
+      }
+      out << "\n== Game_Temp"
+      out << try { ivars($game_temp) }
+
+      out << "\n== Viewports (alive)"
+      begin
+        n = 0
+        ObjectSpace.each_object(::Viewport) do |vp|
+          next if (vp.disposed? rescue true)
+          n += 1
+          out << "  rect=#{short(vp.rect)} z=#{vp.z} visible=#{vp.visible} ox/oy=#{vp.ox},#{vp.oy} color=#{short(vp.color)} tone=#{short(vp.tone)}" if n <= 25
+        end
+        out << "  (#{n} viewports)"
+      rescue StandardError => e
+        out << "  (#{e.class})"
+      end
+
+      out << "\n== Sprites alive: #{(ObjectSpace.each_object(::Sprite).count { |s| !(s.disposed? rescue true) } rescue "?")}" \
+             "   Bitmaps alive: #{(ObjectSpace.each_object(::Bitmap).count { |b| !(b.disposed? rescue true) } rescue "?")}"
+
+      out << "\n== Recent errors raised in the game (including handled ones)"
+      out.concat(Yami::RAISED.map { |e, m, at| "  #{e}: #{m}\n      at #{at}" }) if defined?(Yami::RAISED)
+
+      out << "\n== Game globals"
+      out << global_variables.map(&:to_s).select { |g| g =~ /\A\$(game_|Pokemon|Trainer|MapFactory|player|scene)/ }
+                             .map { |g| "#{g}=#{short((eval(g) rescue nil), 30)}" }.join("  ")
+      out.join("\n") + "\n"
+    end
+  end
+end
+
+Yami.on_tick { Yami::Inspector.tick }
 Yami.on_tick { Yami::SaveStates.tick }
 Yami.on_tick { Yami::Features.tick }
 Yami.on_tick { Yami::ShinyOdds.install }
@@ -2838,6 +3025,7 @@ end
 # cause of a game that "just closes".
 module Yami
   RAISED = []
+  RAISED_PAUSED = [false]   # while Yami looks around (problem report)
   def self.raised_summary
     RAISED.map { |e, m, at| "#{e}: #{m} at #{at}" }.join("\n    ")
   end
@@ -2845,12 +3033,12 @@ end
 begin
   TracePoint.new(:raise) do |tp|
     e = tp.raised_exception
-    next if e.is_a?(SystemExit)
+    next if e.is_a?(SystemExit) || Yami::RAISED_PAUSED[0]
     # routine: Windows-style "is a folder" / missing-file answers that file
     # probing code expects and handles
     next if defined?(Yami::DirAsFileError) && e.is_a?(Yami::DirAsFileError)
     next if e.is_a?(SystemCallError) && tp.path.to_s.include?("yami_")   # Yami's own probing
-    at = (caller(2, 3) || []).map { |c| c.sub(/:in .*/, "").sub(%r{\A.*/}, "") }
+    at = (caller(2, 8) || []).map { |c| c.sub(/:in .*/, "").sub(%r{\A.*/}, "") }
     at.unshift("#{File.basename(tp.path.to_s)}:#{tp.lineno}")
     entry = [e.class.to_s, e.message.to_s[0, 120], at.uniq.join(" < ")]
     Yami::RAISED.delete_if { |x| x[0] == entry[0] && x[2] == entry[2] }   # each distinct error once, latest last

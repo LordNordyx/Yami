@@ -24,7 +24,7 @@ class SaveManager(private val context: Context, private val repo: GameRepository
 
     fun list(game: Game): List<SaveFile> {
         val out = ArrayList<SaveFile>()
-        repo.saveDir(game.id).walkTopDown().filter { it.isFile && !it.path.contains("/.snapshots/") && !it.path.contains("/.states/") }
+        repo.saveDir(game.id).walkTopDown().filter { it.isFile && !it.path.contains("/.snapshots/") && !it.path.contains("/.states/") && !it.path.contains("/.reports/") }
             .forEach { out += SaveFile(it, "Yami") }
         File(game.path).listFiles()?.filter { it.isFile && saveRegex.matches(it.name) }
             ?.forEach { out += SaveFile(it, "Game folder") }
