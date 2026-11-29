@@ -2706,6 +2706,55 @@ module Yami
   end
 end
 
+# -----------------------------------------------------------------------------
+# Essentials' own WeakRef (its bitmap cache) finds objects by id with
+# ObjectSpace._id2ref and relies on a finalizer removing dead ids. Ruby 1.8 ran
+# finalizers during GC; Ruby 3 runs them later, so for a moment a freed bitmap
+# is still "alive" and _id2ref raises "is recycled object" (RefError) out of
+# the cache: in Xenoverse that ends the main loop. Ask Ruby directly instead:
+# alive only if the object really is, and a dead one reads as nil.
+# -----------------------------------------------------------------------------
+module Yami
+  module WeakRefFix
+    module_function
+
+    def game_weakref?
+      defined?(::WeakRef) && ::WeakRef.method_defined?(:__getobj__) &&
+        (::WeakRef.instance_method(:__getobj__).source_location || []).first.to_s !~ %r{/lib/ruby/[^/]+/weakref\.rb\z}
+    end
+
+    def install
+      k = ::WeakRef
+      return if k.instance_variable_get(:@yami_fixed)
+      k.instance_variable_set(:@yami_fixed, true)
+      get = k.instance_method(:__getobj__)
+      alive = k.method_defined?(:weakref_alive?) ? k.instance_method(:weakref_alive?) : nil
+      k.send(:define_method, :__getobj__) do
+        begin
+          get.bind_call(self)
+        rescue RangeError, StandardError => e
+          raise unless e.is_a?(RangeError) || e.class.name.to_s =~ /RefError/
+          nil
+        end
+      end
+      k.send(:define_method, :weakref_alive?) do
+        id = instance_variable_get(:@__id)
+        if id
+          begin
+            o = ObjectSpace._id2ref(id)
+            next false if o.respond_to?(:disposed?) && o.disposed?
+          rescue RangeError, ArgumentError
+            next false
+          end
+        end
+        alive ? alive.bind_call(self) : true
+      end
+      Yami.log("Essentials WeakRef: alive checks made exact for Ruby 3 (bitmap cache)")
+    end
+  end
+end
+Yami.once_when(-> { Yami::WeakRefFix.game_weakref? }) { Yami::WeakRefFix.install }
+
 Yami.on_tick { Yami::SaveStates.tick }
 Yami.on_tick { Yami::Features.tick }
 Yami.on_tick { Yami::ShinyOdds.install }

@@ -45,6 +45,9 @@ done
 echo "== player features: instant text, cheats, minimap"
 ( LC_ALL=C.UTF-8 ruby "$HERE/ruby/features.rb" | grep -v '^\[yami' )
 
+echo "== Essentials WeakRef under Ruby 3"
+( LC_ALL=C.UTF-8 ruby "$HERE/ruby/weakref.rb" 2>/dev/null | grep -v '^\[yami' )
+
 echo "== save states"
 ( LC_ALL=C.UTF-8 ruby "$HERE/ruby/save_states.rb" 2>/dev/null | grep -v '^\[yami' )
 
