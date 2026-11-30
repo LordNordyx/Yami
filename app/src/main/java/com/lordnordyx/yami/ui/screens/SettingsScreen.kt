@@ -28,6 +28,8 @@ import androidx.compose.material.icons.outlined.LibraryMusic
 import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.outlined.Vibration
+import androidx.compose.material.icons.outlined.MusicNote
+import androidx.compose.material.icons.outlined.Animation
 import androidx.compose.material.icons.outlined.AutoFixHigh
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -69,7 +71,7 @@ fun SettingsScreen(vm: LibraryViewModel, back: () -> Unit, open: (String) -> Uni
     YamiPage("Settings", back) {
         Section(null) {
             NavRow("Appearance", "Accent of light against the dark", Icons.Outlined.Palette, value = accentName) { open("settings/appearance") }
-            NavRow("Library", "Importing, gallery, haptics", Icons.Outlined.Collections) { open("settings/library") }
+            NavRow("Library", "Importing, gallery, sounds, motion", Icons.Outlined.Collections) { open("settings/library") }
             NavRow("Controls", "Controllers, mapping, autofire, touch", Icons.Outlined.Gamepad) { open("controls") }
         }
         Section("Games") {
@@ -143,6 +145,10 @@ fun LibrarySettingsScreen(vm: LibraryViewModel, back: () -> Unit) {
         }
         Section("Feel") {
             SwitchRow("Haptic feedback", s.haptics, icon = Icons.Outlined.Vibration) { v -> vm.updateApp { it.copy(haptics = v) } }
+            SwitchRow("Menu sounds", s.uiSounds, "Ticks and chimes as you move through menus with a controller",
+                Icons.Outlined.MusicNote) { v -> vm.updateApp { it.copy(uiSounds = v) } }
+            SwitchRow("Reduce motion", s.reduceMotion, "Calmer launcher: no drifting lights, mosaic or shine",
+                Icons.Outlined.Animation) { v -> vm.updateApp { it.copy(reduceMotion = v) } }
         }
     }
 }

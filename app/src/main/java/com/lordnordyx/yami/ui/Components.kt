@@ -52,7 +52,11 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -89,11 +93,51 @@ import java.io.File
  * selected; Material's focus tint is nearly invisible on black. Put it
  * before clickable/focusable in the chain.
  */
+/** Yami's pixel shapes: corners cut like a sprite's, not rounded. */
+val PanelCut = androidx.compose.foundation.shape.CutCornerShape(8.dp)
+val RowCut = androidx.compose.foundation.shape.CutCornerShape(5.dp)
+val ButtonCut = androidx.compose.foundation.shape.CutCornerShape(8.dp)
+
 fun Modifier.focusRing(shape: Shape = RoundedCornerShape(16.dp), width: Dp = 2.dp): Modifier = composed {
     var focused by remember { mutableStateOf(false) }
     val accent = MaterialTheme.colorScheme.primary
     this.onFocusChanged { focused = it.isFocused }
-        .then(if (focused) Modifier.border(width, accent, shape).background(accent.copy(alpha = 0.10f), shape) else Modifier)
+        .then(if (focused) Modifier.focusFrame(shape, width, accent) else Modifier)
+}
+
+/**
+ * The selection frame: a ring of light running around the focused item
+ * (a rotating gradient, accent to white), a soft glow outside it and a faint
+ * tint inside - the console-menu cursor, for controller navigation.
+ */
+fun Modifier.focusFrame(shape: Shape, width: Dp, accent: Color): Modifier = composed {
+    val t = androidx.compose.animation.core.rememberInfiniteTransition(label = "frame")
+    val turn by t.animateFloat(0f, 360f, androidx.compose.animation.core.infiniteRepeatable(
+        androidx.compose.animation.core.tween(2400, easing = androidx.compose.animation.core.LinearEasing)), label = "turn")
+    val glow by t.animateFloat(0.18f, 0.38f, androidx.compose.animation.core.infiniteRepeatable(
+        androidx.compose.animation.core.tween(1100), androidx.compose.animation.core.RepeatMode.Reverse), label = "glow")
+    this.drawBehind {
+        val outline = shape.createOutline(size, layoutDirection, this)
+        val grow = 5.dp.toPx()
+        // glow: the shape, a little larger, faded
+        val big = shape.createOutline(androidx.compose.ui.geometry.Size(size.width + grow * 2, size.height + grow * 2), layoutDirection, this)
+        translate(-grow, -grow) { drawOutline(big, accent.copy(alpha = glow * 0.5f)) }
+        drawOutline(outline, accent.copy(alpha = 0.10f))
+    }.drawWithContent {
+        drawContent()
+        val outline = shape.createOutline(size, layoutDirection, this)
+        // a bright spot travelling around the ring
+        val phase = turn / 360f
+        val stops = Array(25) { i ->
+            val pos = i / 24f
+            var d = kotlin.math.abs(pos - phase)
+            d = minOf(d, 1f - d)
+            val k = (1f - d / 0.16f).coerceIn(0f, 1f)
+            pos to androidx.compose.ui.graphics.lerp(accent, Color.White, k * 0.9f)
+        }
+        drawOutline(outline, Brush.sweepGradient(*stops, center = Offset(size.width / 2, size.height / 2)),
+            style = androidx.compose.ui.graphics.drawscope.Stroke(width.toPx()))
+    }
 }
 
 // ================================================================ the mark
@@ -203,9 +247,12 @@ fun YamiPage(title: String, onBack: (() -> Unit)?, actions: @Composable RowScope
              content: @Composable ColumnScope.() -> Unit) {
     Column(Modifier.fillMaxSize()) {
         YamiTopBar(title, onBack, actions)
-        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).navigationBarsPadding()) {
-            content()
-            Spacer(Modifier.height(40.dp))
+        // on a wide screen the page keeps a readable width, centred
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+            Column(Modifier.widthIn(max = 860.dp).fillMaxSize().verticalScroll(rememberScrollState()).navigationBarsPadding()) {
+                content()
+                Spacer(Modifier.height(40.dp))
+            }
         }
     }
 }
@@ -214,9 +261,12 @@ fun YamiPage(title: String, onBack: (() -> Unit)?, actions: @Composable RowScope
 @Composable
 fun Section(title: String?, content: @Composable ColumnScope.() -> Unit) {
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)) {
-        if (!title.isNullOrBlank()) Text(title.uppercase(), style = MaterialTheme.typography.labelSmall,
-            color = Dark.Mist, modifier = Modifier.padding(start = 6.dp, bottom = 8.dp))
-        Column(Modifier.fillMaxWidth().glass(RoundedCornerShape(20.dp)).padding(vertical = 4.dp)) { content() }
+        if (!title.isNullOrBlank()) Row(Modifier.padding(start = 6.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(6.dp).background(MaterialTheme.colorScheme.primary))
+            Spacer(Modifier.width(8.dp))
+            Text(title.uppercase(), style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp), color = Dark.Mist)
+        }
+        Column(Modifier.fillMaxWidth().glass(PanelCut).padding(vertical = 4.dp)) { content() }
     }
 }
 
@@ -235,12 +285,12 @@ private fun RowShell(title: String, subtitle: String?, icon: ImageVector?, onCli
                      enabled: Boolean = true, trailing: @Composable () -> Unit) {
     Row(
         Modifier.fillMaxWidth().heightIn(min = 56.dp)
-            .then(if (onClick != null && enabled) Modifier.focusRing(RoundedCornerShape(14.dp)).clickable(onClick = onClick) else Modifier)
+            .then(if (onClick != null && enabled) Modifier.focusRing(RowCut).clickable(onClick = onClick) else Modifier)
             .padding(horizontal = 18.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (icon != null) {
-            Box(Modifier.size(34.dp).clip(RoundedCornerShape(10.dp)).background(Dark.Dusk), contentAlignment = Alignment.Center) {
+            Box(Modifier.size(34.dp).clip(RowCut).background(Dark.Dusk), contentAlignment = Alignment.Center) {
                 Icon(icon, null, Modifier.size(18.dp), tint = if (enabled) MaterialTheme.colorScheme.primary else Dark.Faint)
             }
             Spacer(Modifier.width(14.dp))
@@ -358,21 +408,21 @@ fun SliderRow(title: String, value: Float, range: ClosedFloatingPointRange<Float
 // ================================================================ buttons
 @Composable
 fun PrimaryButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, icon: ImageVector? = null, height: Dp = 52.dp) {
-    Button(onClick, modifier.focusRing(CircleShape, 3.dp).height(height), shape = CircleShape,
+    Button(onClick, modifier.focusRing(ButtonCut, 3.dp).height(height), shape = ButtonCut,
         colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary, contentColor = Dark.Void),
         contentPadding = PaddingValues(horizontal = 22.dp)) {
         if (icon != null) { Icon(icon, null, Modifier.size(20.dp)); Spacer(Modifier.width(8.dp)) }
-        Text(text, style = MaterialTheme.typography.labelLarge, fontSize = 15.sp)
+        Text(text, style = MaterialTheme.typography.titleLarge.copy(fontSize = 18.sp))
     }
 }
 
 @Composable
 fun GhostButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, icon: ImageVector? = null, height: Dp = 52.dp) {
-    OutlinedButton(onClick, modifier.focusRing(CircleShape).height(height), shape = CircleShape, border = BorderStroke(1.dp, Dark.Hairline),
+    OutlinedButton(onClick, modifier.focusRing(ButtonCut).height(height), shape = ButtonCut, border = BorderStroke(2.dp, Dark.Hairline),
         colors = ButtonDefaults.outlinedButtonColors(contentColor = Dark.Ink),
         contentPadding = PaddingValues(horizontal = 20.dp)) {
         if (icon != null) { Icon(icon, null, Modifier.size(18.dp)); Spacer(Modifier.width(8.dp)) }
-        Text(text, style = MaterialTheme.typography.labelLarge)
+        Text(text, style = MaterialTheme.typography.titleLarge.copy(fontSize = 16.sp))
     }
 }
 

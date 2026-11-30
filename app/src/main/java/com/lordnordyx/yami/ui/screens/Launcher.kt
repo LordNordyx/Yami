@@ -93,6 +93,10 @@ import com.lordnordyx.yami.data.Game
 import com.lordnordyx.yami.ui.CoverCache
 import com.lordnordyx.yami.ui.EclipseMark
 import com.lordnordyx.yami.ui.LibraryViewModel
+import com.lordnordyx.yami.ui.Sfx
+import com.lordnordyx.yami.ui.Snaps
+import com.lordnordyx.yami.ui.focusFrame
+import androidx.compose.runtime.collectAsState
 import com.lordnordyx.yami.ui.formatPlaytime
 import com.lordnordyx.yami.ui.theme.Dark
 import com.lordnordyx.yami.ui.theme.PixelCaps
@@ -118,6 +122,8 @@ import kotlin.random.Random
  */
 
 private val PanelShape = CutCornerShape(6.dp)
+/** "Reduce motion" (settings): no motes, mosaic or shine. */
+private val LocalCalm = androidx.compose.runtime.staticCompositionLocalOf { false }
 private val SmallCut = CutCornerShape(4.dp)
 
 /** A chunky pixel panel: dark fill, a 2-step bevel, cut corners. */
@@ -155,7 +161,27 @@ fun Launcher(
     onLibraryView: () -> Unit,
 ) {
     if (games.isEmpty()) return
+    val appSettings by vm.settings.collectAsState()
+    androidx.compose.runtime.CompositionLocalProvider(LocalCalm provides appSettings.reduceMotion) {
+        Box(Modifier.fillMaxSize()) { LauncherBody(vm, games, onPlay, onOpen, onFavorite, onSettings, onAdd, onLibraryView) }
+    }
+}
+
+@Composable
+private fun LauncherBody(
+    vm: LibraryViewModel,
+    games: List<Game>,
+    onPlayNow: (Game) -> Unit,
+    onOpen: (Game) -> Unit,
+    onFavorite: (Game) -> Unit,
+    onSettings: () -> Unit,
+    onAdd: () -> Unit,
+    onLibraryView: () -> Unit,
+) {
     val accent = MaterialTheme.colorScheme.primary
+    // starting a game: its art grows to fill the screen and fades to black, then the game opens
+    var launching by remember { mutableStateOf<Game?>(null) }
+    val onPlay: (Game) -> Unit = { g -> if (launching == null) { Sfx.play(Sfx.Kind.LAUNCH); launching = g } }
     val ids = games.map { it.id }
     var index by remember(ids) {
         mutableIntStateOf(games.indices.maxByOrNull { games[it].lastPlayed }?.takeIf { games[it].lastPlayed > 0 } ?: 0)
@@ -230,6 +256,29 @@ fun Launcher(
                 Dialogue(vm, game, accent, Modifier.fillMaxWidth().weight(1f).enter(4, dy = 30f))
             }
         }
+    }
+    launching?.let { g -> LaunchZoom(g, accent) { onPlayNow(g); launching = null } }
+}
+
+// ================================================================ launch
+@Composable
+private fun LaunchZoom(g: Game, accent: Color, done: () -> Unit) {
+    val grow = remember { Animatable(0f) }
+    var bmp by remember { mutableStateOf<Bitmap?>(null) }
+    LaunchedEffect(g.id) {
+        bmp = g.coverPath?.let { CoverCache.load(it, 960) }
+        grow.animateTo(1f, tween(520, easing = FastOutSlowInEasing))
+        done()
+    }
+    Box(Modifier.fillMaxSize().graphicsLayer { alpha = (grow.value * 3f).coerceAtMost(1f) }.background(Color.Black),
+        contentAlignment = Alignment.Center) {
+        bmp?.let {
+            Image(it.asImageBitmap(), null, Modifier.fillMaxSize().graphicsLayer {
+                val z = 0.7f + grow.value * 0.6f
+                scaleX = z; scaleY = z
+                alpha = 1f - ((grow.value - 0.55f) / 0.45f).coerceIn(0f, 1f)
+            }, contentScale = ContentScale.Fit, filterQuality = FilterQuality.None)
+        } ?: EclipseMark(Modifier.size(140.dp).graphicsLayer { scaleX = 1f + grow.value; scaleY = 1f + grow.value }, accent)
     }
 }
 
@@ -360,6 +409,7 @@ private fun MenuItem(label: String, icon: ImageVector, accent: Color, primary: B
     val shine by t.animateFloat(-0.4f, 1.4f, infiniteRepeatable(tween(2600, easing = LinearEasing), RepeatMode.Restart), label = "s")
     val lift by animateFloatAsState(if (focused) 1f else 0f, spring(dampingRatio = 0.55f, stiffness = 500f), label = "lift")
     val h = if (primary) 54.dp else 46.dp
+    val calm = LocalCalm.current
     Box(modifier.fillMaxWidth().height(h)) {
         // the cursor sits in the margin to the left of the button
         if (focused) Text("▶", style = pixelText(14, accent), modifier = Modifier.align(Alignment.CenterStart).offset(x = (bounce * 3).dp))
@@ -371,13 +421,14 @@ private fun MenuItem(label: String, icon: ImageVector, accent: Color, primary: B
         Row(Modifier.padding(start = 20.dp, end = 4.dp).fillMaxSize()
             .graphicsLayer { translationX = lift * 4.dp.toPx(); scaleX = 1f + lift * 0.02f; scaleY = 1f + lift * 0.02f }
             .clip(SmallCut).background(fill)
-            .border(2.dp, if (focused) (if (primary) Color.White else accent) else Color(0xFF2A2A38), SmallCut)
+            .then(if (focused) Modifier.focusFrame(SmallCut, 2.dp, if (primary) Color.White else accent)
+                  else Modifier.border(2.dp, Color(0xFF2A2A38), SmallCut))
             .drawWithContent {
                 drawContent()
                 val p = 2.dp.toPx()
                 drawRect(Color.White.copy(alpha = if (primary) 0.35f else 0.06f), Offset(p * 2, p), Size(size.width - p * 4, p))
                 drawRect(Color.Black.copy(alpha = 0.35f), Offset(p * 2, size.height - p * 2), Size(size.width - p * 4, p))
-                if (primary) {
+                if (primary && !calm) {
                     // a band of light sweeping across, like a title screen
                     val x = shine * size.width
                     drawRect(Brush.horizontalGradient(listOf(Color.Transparent, Color.White.copy(alpha = 0.28f), Color.Transparent),
@@ -406,12 +457,24 @@ private fun lerpColor(a: Color, b: Color, t: Float) = Color(
  */
 @Composable
 private fun Stage(vm: LibraryViewModel, g: Game, accent: Color, modifier: Modifier) {
+    val ctx = LocalContext.current
+    val calm = LocalCalm.current
     var full by remember { mutableStateOf<Bitmap?>(null) }
     var shown by remember { mutableStateOf<Bitmap?>(null) }
-    LaunchedEffect(g.coverPath) {
-        val b = g.coverPath?.let { CoverCache.load(it, 960) }
+    // the title art, then the player's own screenshots of this game, in turn
+    var snaps by remember(g.id) { mutableStateOf<List<android.net.Uri>>(emptyList()) }
+    var slide by remember(g.id) { mutableIntStateOf(0) }
+    LaunchedEffect(g.id) { snaps = withContext(Dispatchers.IO) { Snaps.list(ctx, g.title, 8) } }
+    LaunchedEffect(g.id, snaps.size) {
+        if (snaps.isEmpty()) return@LaunchedEffect
+        while (true) { delay(7000); slide = (slide + 1) % (snaps.size + 1) }
+    }
+    LaunchedEffect(g.coverPath, slide, snaps.size) {
+        val b = if (slide == 0 || snaps.isEmpty()) g.coverPath?.let { CoverCache.load(it, 960) }
+                else withContext(Dispatchers.IO) { Snaps.load(ctx, snaps[(slide - 1) % snaps.size], 960) }
         full = b
         if (b == null) { shown = null; return@LaunchedEffect }
+        if (calm) { shown = b; return@LaunchedEffect }
         // mosaic: from blocks of 24 px down to the real picture
         for (k in intArrayOf(24, 16, 10, 6, 3)) {
             shown = withContext(Dispatchers.Default) {
@@ -450,7 +513,7 @@ private fun Stage(vm: LibraryViewModel, g: Game, accent: Color, modifier: Modifi
         Canvas(Modifier.fillMaxSize()) {
             // motes of light rising
             val px = 2.dp.toPx()
-            for (m in motes) {
+            if (!calm) for (m in motes) {
                 val y = ((m[1] - time * m[2]) % 1f + 1f) % 1f
                 val x = m[0] + 0.012f * sin(time * 2 * PI.toFloat() * 3 + m[3])
                 val a = 0.25f + 0.35f * sin(time * 2 * PI.toFloat() * 4 + m[3]).coerceAtLeast(0f)
@@ -463,6 +526,18 @@ private fun Stage(vm: LibraryViewModel, g: Game, accent: Color, modifier: Modifi
             drawRect(Brush.verticalGradient(0f to Color.Transparent, 0.6f to Color.Transparent, 1f to Color.Black.copy(alpha = 0.6f)))
         }
         LastPlayedCard(vm, g, accent, Modifier.align(Alignment.CenterEnd).padding(14.dp))
+        if (snaps.isNotEmpty()) {
+            // which picture this is: title art, then each snapshot
+            Row(Modifier.align(Alignment.BottomStart).padding(12.dp).clip(SmallCut).background(Color(0xCC0B0B12))
+                .padding(horizontal = 10.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(if (slide == 0) "TITLE" else "SNAPSHOT", style = capsText(10, Dark.Ink))
+                Spacer(Modifier.width(8.dp))
+                for (i in 0..snaps.size) {
+                    Box(Modifier.padding(horizontal = 2.dp).size(if (i == slide) 8.dp else 5.dp)
+                        .background(if (i == slide) accent else Dark.Mist.copy(alpha = 0.5f)))
+                }
+            }
+        }
     }
 }
 
@@ -548,7 +623,8 @@ private fun Cartridge(g: Game, selected: Boolean, accent: Color, xp: Float, onCl
     LaunchedEffect(g.coverPath) { bmp = g.coverPath?.let { CoverCache.load(it, 320) } }
     Column(Modifier.width(118.dp).fillMaxHeight().graphicsLayer { translationY = -lift * 3.dp.toPx() }
         .clip(SmallCut).background(if (on) accent.copy(alpha = 0.16f) else Color(0xFF13131C))
-        .border(2.dp, if (focused) Color.White else if (selected) accent else Color(0xFF2A2A38), SmallCut)
+        .then(if (focused) Modifier.focusFrame(SmallCut, 2.dp, accent)
+              else Modifier.border(2.dp, if (selected) accent else Color(0xFF2A2A38), SmallCut))
         .combinedClickable(interactionSource = src, indication = null, onClick = onClick, onLongClick = onLong)
         .padding(5.dp)) {
         Box(Modifier.fillMaxWidth().weight(1f).clip(CutCornerShape(2.dp)).background(Color.Black)) {

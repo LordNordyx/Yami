@@ -3,6 +3,10 @@ package com.lordnordyx.yami
 import android.content.Intent
 import android.os.Bundle
 import android.view.KeyEvent
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import com.lordnordyx.yami.ui.Sfx
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -26,7 +30,11 @@ class MainActivity : ComponentActivity() {
         immersive()
         handleRelaunch(intent)
         setContent {
-            YamiTheme(vm) { YamiNav(vm) }
+            YamiTheme(vm) {
+                val s by vm.settings.collectAsState()
+                LaunchedEffect(s.uiSounds) { Sfx.enabled = s.uiSounds }
+                YamiNav(vm)
+            }
         }
     }
 
@@ -36,6 +44,13 @@ class MainActivity : ComponentActivity() {
      * mapping does with gamepad buttons.
      */
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (event.action == KeyEvent.ACTION_DOWN) when (event.keyCode) {
+            KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT,
+            KeyEvent.KEYCODE_BUTTON_L1, KeyEvent.KEYCODE_BUTTON_R1 -> Sfx.play(Sfx.Kind.MOVE)
+            KeyEvent.KEYCODE_BUTTON_A, KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER ->
+                if (event.repeatCount == 0) Sfx.play(Sfx.Kind.SELECT)
+            KeyEvent.KEYCODE_BUTTON_B, KeyEvent.KEYCODE_BACK -> if (event.repeatCount == 0) Sfx.play(Sfx.Kind.BACK)
+        }
         val mapped = when (event.keyCode) {
             KeyEvent.KEYCODE_BUTTON_A -> KeyEvent.KEYCODE_DPAD_CENTER
             KeyEvent.KEYCODE_BUTTON_B -> KeyEvent.KEYCODE_BACK

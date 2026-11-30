@@ -185,6 +185,10 @@ data class AppSettings(
     val amoled: Boolean = true,
     val optimizeOnImport: Boolean = true,
     val haptics: Boolean = true,
+    /** Menu sounds: cursor ticks, select/back chimes, a launch sweep. */
+    val uiSounds: Boolean = true,
+    /** Fewer moving parts in the launcher (no motes, mosaic or shine) for slower devices. */
+    val reduceMotion: Boolean = false,
 ) {
     companion object { const val SCHEMA = 6 }
 }
