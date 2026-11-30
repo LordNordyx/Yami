@@ -1427,8 +1427,10 @@ module Yami
       #  * map logic (Game_Map, Game_Player, Game_Event...): only as the direct
       #    caller. Essentials starts wild battles from inside Game_Player#update
       #    and runs event messages inside the map update; those stay UI.
+      # (scripts loaded from a folder are named "026_Spriteset_Map.rb": same names)
       RENDER_SECTION = /\A(?:Spriteset_Map|Spriteset_MapAnimation|Sprite_Character|
-                          Tilemap|CustomTilemap|TilemapLoader|TilemapRenderer)/ix
+                          Tilemap|CustomTilemap|TilemapLoader|TilemapRenderer|
+                          DynamicShadows|Ombra|FootPrints?|WaterBubble)/ix
       MAP_SECTION = /\A(?:Game_Map|Game_Player|Game_Character|Game_Event|Game_Follower|
                        Sprite_Reflection|Sprite_Shadow|Sprite_SurfBase|DependentEvent|Weather|
                        RPG__Weather|PField_Weather|Overworld_?Weather|Follow)/ix
@@ -1444,7 +1446,7 @@ module Yami
         return :infra unless path.is_a?(String) && !path.empty?
         (@section_kind ||= {})[path] ||= begin
           path = path.scrub("?") unless path.valid_encoding? # names from Windows code pages
-          name = File.basename(path).sub(/\A\[?\d+\]?[:\s]*/, "").sub(/\.rb\z/, "")
+          name = File.basename(path).sub(/\A\[?\d+\]?[:\s_]*/, "").sub(/\.rb\z/, "")
           if path.include?("yami_") || path.start_with?("<internal") || name =~ INFRA_SECTION
             :infra
           elsif name =~ RENDER_SECTION

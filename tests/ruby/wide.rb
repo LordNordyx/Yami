@@ -206,6 +206,10 @@ else # essentials
     check "frames without a path (run from C) are skipped, not a crash",
           Yami::Wide.section_kind(nil) == :infra && Yami::Wide.section_kind("") == :infra
     check "non-UTF-8 script names don't crash", Yami::Wide.section_kind("150:Pok\xE9mon_Map".b.force_encoding("UTF-8")) == :ui
+    check "scripts loaded from a folder (Xenoverse: 026_Spriteset_Map.rb) classified",
+          Yami::Wide.section_kind("Data/Scripts/026_Spriteset_Map.rb") == :render &&
+          Yami::Wide.section_kind("022_Sprite_Character.rb") == :render &&
+          Yami::Wide.section_kind("021_Game_Player.rb") == :map && Yami::Wide.section_kind("119_PScreen_Load.rb") == :ui
     check "real sections classified", Yami::Wide.section_kind("029:Spriteset_Map") == :render &&
           Yami::Wide.section_kind("021:Game_Player") == :map && Yami::Wide.section_kind("120:Pause Menu") == :ui
     check "map code sees full width", Game_Map.new.update == 684
