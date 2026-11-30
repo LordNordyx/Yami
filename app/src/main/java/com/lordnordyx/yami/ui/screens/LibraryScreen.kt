@@ -47,6 +47,7 @@ import androidx.compose.material.icons.outlined.ManageSearch
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Sort
+import androidx.compose.material.icons.outlined.SportsEsports
 import androidx.compose.material.icons.outlined.ViewAgenda
 import androidx.compose.material.icons.outlined.ViewCarousel
 import androidx.compose.material.icons.outlined.ViewList
@@ -145,14 +146,19 @@ fun LibraryScreen(vm: LibraryViewModel, openGame: (String) -> Unit, openSettings
             }
         },
         floatingActionButton = {
-            if (settings.libraryView != LibraryView.CAROUSEL || all.isEmpty())
+            if ((settings.libraryView != LibraryView.CAROUSEL && settings.libraryView != LibraryView.LAUNCHER) || all.isEmpty())
                 PrimaryButton("Add game", { addSheet = true }, Modifier.navigationBarsPadding(), icon = Icons.Default.Add, height = 54.dp)
         },
     ) { pad ->
         Box(Modifier.fillMaxSize().padding(bottom = pad.calculateBottomPadding())) {
             val view = settings.libraryView
             val cycle = { vm.updateApp { it.copy(libraryView = LibraryView.entries[(view.ordinal + 1) % LibraryView.entries.size]) } }
-            if (view == LibraryView.CAROUSEL && all.isNotEmpty()) {
+            if (view == LibraryView.LAUNCHER && all.isNotEmpty()) {
+                Launcher(vm, all,
+                    onPlay = { vm.play(ctx, it.id) }, onOpen = { openGame(it.id) }, onFavorite = { vm.toggleFavorite(it.id) },
+                    onSettings = openSettings, onAdd = { addSheet = true },
+                    onLibraryView = { vm.updateApp { it.copy(libraryView = LibraryView.GRID) } })
+            } else if (view == LibraryView.CAROUSEL && all.isNotEmpty()) {
                 var searching by remember { mutableStateOf(query.isNotBlank()) }
                 Column(Modifier.fillMaxSize().navigationBarsPadding()) {
                     Box(Modifier.padding(horizontal = 16.dp)) {
@@ -243,6 +249,7 @@ private fun Header(count: Int, view: LibraryView, cycleView: () -> Unit, openSor
         if (onAdd != null) IconButton(onAdd, Modifier.focusRing(CircleShape)) { Icon(Icons.Default.Add, "Add game", tint = Dark.Mist) }
         IconButton(cycleView, Modifier.focusRing(CircleShape)) {
             Icon(when (view) {
+                LibraryView.LAUNCHER -> Icons.Outlined.SportsEsports
                 LibraryView.CAROUSEL -> Icons.Outlined.ViewCarousel
                 LibraryView.COVERS -> Icons.Outlined.ViewAgenda
                 LibraryView.GRID -> Icons.Outlined.GridView

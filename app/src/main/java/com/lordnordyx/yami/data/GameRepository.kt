@@ -74,6 +74,10 @@ class GameRepository(private val context: Context, private val owner: Boolean = 
             // v5: the library opens as a carousel
             _settings.value = _settings.value.copy(libraryView = LibraryView.CAROUSEL)
         }
+        if (from < 6) {
+            // v6: the library opens as the launcher
+            _settings.value = _settings.value.copy(libraryView = LibraryView.LAUNCHER)
+        }
         _settings.value = _settings.value.copy(schema = AppSettings.SCHEMA)
         persist()
     }

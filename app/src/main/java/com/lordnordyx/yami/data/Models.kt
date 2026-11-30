@@ -175,7 +175,7 @@ data class AppSettings(
     /** Bumped when defaults change in a way stored settings must follow (see GameRepository.migrate).
      *  Files written before this field existed decode as 1. */
     val schema: Int = 1,
-    val libraryView: LibraryView = LibraryView.CAROUSEL,
+    val libraryView: LibraryView = LibraryView.LAUNCHER,
     val sort: LibrarySort = LibrarySort.RECENT,
     val hideFromGallery: Boolean = true,
     val rtpPaths: List<String> = emptyList(),
@@ -186,10 +186,10 @@ data class AppSettings(
     val optimizeOnImport: Boolean = true,
     val haptics: Boolean = true,
 ) {
-    companion object { const val SCHEMA = 5 }
+    companion object { const val SCHEMA = 6 }
 }
 
-@Serializable enum class LibraryView { CAROUSEL, COVERS, GRID, LIST }
+@Serializable enum class LibraryView { LAUNCHER, CAROUSEL, COVERS, GRID, LIST }
 @Serializable enum class LibrarySort(val label: String) {
     RECENT("Recently played"), TITLE("Title"), ADDED("Recently added"), PLAYTIME("Play time")
 }
