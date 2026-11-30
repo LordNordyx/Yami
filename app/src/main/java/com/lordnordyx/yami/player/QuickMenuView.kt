@@ -44,8 +44,8 @@ class QuickMenuView(
     private val items = ArrayList<Item>()
     private var selected = 0
     private val dp = resources.displayMetrics.density
-    private val pixel: Typeface? = runCatching { ResourcesCompat.getFont(context, R.font.silkscreen) }.getOrNull()
-    private val pixelTitle: Typeface? = runCatching { ResourcesCompat.getFont(context, R.font.pixelify_sans) }.getOrNull()
+    private val pixel: Typeface? = runCatching { ResourcesCompat.getFont(context, R.font.poppins_semibold) }.getOrNull()
+    private val pixelTitle: Typeface? = runCatching { ResourcesCompat.getFont(context, R.font.poppins_bold) }.getOrNull()
     private val list = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
     private val scroll: ScrollView
 
@@ -83,7 +83,7 @@ class QuickMenuView(
         // header: the game in the pixel face, YAMI small above it
         list.addView(TextView(context).apply {
             text = "YAMI"
-            setTextColor(accent); textSize = 10f; letterSpacing = 0.25f
+            setTextColor(accent); textSize = 11f; letterSpacing = 0.08f
             typeface = pixel ?: Typeface.MONOSPACE
             setPadding((14 * dp).toInt(), (6 * dp).toInt(), (14 * dp).toInt(), 0)
         })

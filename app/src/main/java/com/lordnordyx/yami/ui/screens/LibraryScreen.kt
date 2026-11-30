@@ -80,6 +80,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Favorite
 import com.lordnordyx.yami.data.Game
 import com.lordnordyx.yami.data.LibrarySort
 import com.lordnordyx.yami.data.LibraryView
@@ -152,18 +155,20 @@ fun LibraryScreen(vm: LibraryViewModel, openGame: (String) -> Unit, openSettings
     ) { pad ->
         Box(Modifier.fillMaxSize().padding(bottom = pad.calculateBottomPadding())) {
             val view = settings.libraryView
+            val goHome = { vm.updateApp { it.copy(libraryView = LibraryView.LAUNCHER) } }
             val cycle = { vm.updateApp { it.copy(libraryView = LibraryView.entries[(view.ordinal + 1) % LibraryView.entries.size]) } }
             if (view == LibraryView.LAUNCHER && all.isNotEmpty()) {
-                Launcher(vm, all,
+                Home(vm, all,
                     onPlay = { vm.play(ctx, it.id) }, onOpen = { openGame(it.id) }, onFavorite = { vm.toggleFavorite(it.id) },
                     onSettings = openSettings, onAdd = { addSheet = true },
-                    onLibraryView = { vm.updateApp { it.copy(libraryView = LibraryView.GRID) } })
+                    onLibrary = { vm.updateApp { it.copy(libraryView = LibraryView.GRID) } })
             } else if (view == LibraryView.CAROUSEL && all.isNotEmpty()) {
                 var searching by remember { mutableStateOf(query.isNotBlank()) }
                 Column(Modifier.fillMaxSize().navigationBarsPadding()) {
                     Box(Modifier.padding(horizontal = 16.dp)) {
                         Header(all.size, view, cycle, openSort = { sortSheet = true }, openSettings = openSettings,
-                            onAdd = { addSheet = true }, onSearch = { searching = !searching; if (!searching) vm.query.value = "" })
+                            onAdd = { addSheet = true }, onSearch = { searching = !searching; if (!searching) vm.query.value = "" },
+                            onHome = goHome)
                     }
                     Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 2.dp), horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically) {
@@ -185,7 +190,8 @@ fun LibraryScreen(vm: LibraryViewModel, openGame: (String) -> Unit, openSettings
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 item(span = { GridItemSpan(maxLineSpan) }) {
-                    Header(all.size, view, cycle, openSort = { sortSheet = true }, openSettings = openSettings)
+                    Header(all.size, view, cycle, openSort = { sortSheet = true }, openSettings = openSettings,
+                        onHome = if (all.isNotEmpty()) goHome else null)
                 }
                 item(span = { GridItemSpan(maxLineSpan) }) { SearchPill(query) { vm.query.value = it } }
                 item(span = { GridItemSpan(maxLineSpan) }) {
@@ -210,8 +216,8 @@ fun LibraryScreen(vm: LibraryViewModel, openGame: (String) -> Unit, openSettings
                     }
                 } else {
                     item(span = { GridItemSpan(maxLineSpan) }) {
-                        Text(if (filter == Filter.ALL) "ALL GAMES" else filter.label.uppercase(), style = MaterialTheme.typography.labelSmall,
-                            color = Dark.Mist, modifier = Modifier.padding(start = 4.dp, top = 8.dp))
+                        Text(if (filter == Filter.ALL) "All games" else filter.label, style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                            color = Dark.Ink, modifier = Modifier.padding(start = 4.dp, top = 12.dp))
                     }
                 }
                 items(games, key = { it.id }) { g ->
@@ -236,28 +242,39 @@ fun LibraryScreen(vm: LibraryViewModel, openGame: (String) -> Unit, openSettings
 }
 
 @Composable
+private fun HeaderIcon(onClick: () -> Unit, content: @Composable () -> Unit) {
+    Box(Modifier.padding(start = 8.dp).size(44.dp).focusRing(CircleShape).glass(CircleShape, strong = true).clickable(onClick = onClick),
+        contentAlignment = Alignment.Center) { content() }
+}
+
+@Composable
 private fun Header(count: Int, view: LibraryView, cycleView: () -> Unit, openSort: () -> Unit, openSettings: () -> Unit,
-                   onAdd: (() -> Unit)? = null, onSearch: (() -> Unit)? = null) {
-    Row(Modifier.fillMaxWidth().statusBarsPadding().padding(top = 10.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-        EclipseMark(Modifier.size(34.dp))
-        Spacer(Modifier.width(10.dp))
+                   onAdd: (() -> Unit)? = null, onSearch: (() -> Unit)? = null, onHome: (() -> Unit)? = null) {
+    Row(Modifier.fillMaxWidth().statusBarsPadding().padding(top = 14.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (onHome != null) {
+            HeaderIcon(onHome) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Home", tint = Dark.Ink) }
+            Spacer(Modifier.width(12.dp))
+        } else {
+            EclipseMark(Modifier.size(38.dp))
+            Spacer(Modifier.width(10.dp))
+        }
         Column(Modifier.weight(1f)) {
-            Wordmark(22)
+            Text("Library", style = MaterialTheme.typography.headlineSmall.copy(fontSize = 26.sp), color = Dark.Ink)
             Text(if (count == 1) "1 game" else "$count games", style = MaterialTheme.typography.bodySmall, color = Dark.Mist)
         }
-        if (onSearch != null) IconButton(onSearch, Modifier.focusRing(CircleShape)) { Icon(Icons.Outlined.Search, "Search", tint = Dark.Mist) }
-        if (onAdd != null) IconButton(onAdd, Modifier.focusRing(CircleShape)) { Icon(Icons.Default.Add, "Add game", tint = Dark.Mist) }
-        IconButton(cycleView, Modifier.focusRing(CircleShape)) {
+        if (onSearch != null) HeaderIcon(onSearch) { Icon(Icons.Outlined.Search, "Search", tint = Dark.Ink) }
+        if (onAdd != null) HeaderIcon(onAdd) { Icon(Icons.Default.Add, "Add game", tint = Dark.Ink) }
+        HeaderIcon(cycleView) {
             Icon(when (view) {
                 LibraryView.LAUNCHER -> Icons.Outlined.SportsEsports
                 LibraryView.CAROUSEL -> Icons.Outlined.ViewCarousel
                 LibraryView.COVERS -> Icons.Outlined.ViewAgenda
                 LibraryView.GRID -> Icons.Outlined.GridView
                 LibraryView.LIST -> Icons.Outlined.ViewList
-            }, "Change view", tint = Dark.Mist)
+            }, "Change view", tint = Dark.Ink)
         }
-        IconButton(openSort, Modifier.focusRing(CircleShape)) { Icon(Icons.Outlined.Sort, "Sort", tint = Dark.Mist) }
-        IconButton(openSettings, Modifier.focusRing(CircleShape)) { Icon(Icons.Outlined.Settings, "Settings", tint = Dark.Mist) }
+        HeaderIcon(openSort) { Icon(Icons.Outlined.Sort, "Sort", tint = Dark.Ink) }
+        HeaderIcon(openSettings) { Icon(Icons.Outlined.Settings, "Settings", tint = Dark.Ink) }
     }
 }
 
@@ -268,7 +285,7 @@ private fun SearchPill(query: String, onChange: (String) -> Unit) {
         Icon(Icons.Outlined.Search, null, tint = Dark.Faint, modifier = Modifier.size(20.dp))
         Spacer(Modifier.width(10.dp))
         Box(Modifier.weight(1f)) {
-            if (query.isEmpty()) Text("Search the dark", style = MaterialTheme.typography.bodyLarge, color = Dark.Faint)
+            if (query.isEmpty()) Text("Search your games", style = MaterialTheme.typography.bodyLarge, color = Dark.Faint)
             BasicTextField(query, onChange, singleLine = true, modifier = Modifier.fillMaxWidth(),
                 textStyle = MaterialTheme.typography.bodyLarge.copy(color = Dark.Ink),
                 cursorBrush = SolidColor(MaterialTheme.colorScheme.primary))
@@ -282,47 +299,56 @@ private fun SearchPill(query: String, onChange: (String) -> Unit) {
 @Composable
 private fun FilterPill(label: String, selected: Boolean, onClick: () -> Unit) {
     val accent = MaterialTheme.colorScheme.primary
-    Box(Modifier.clip(CircleShape)
-        .background(if (selected) accent.copy(alpha = 0.14f) else Color.Transparent)
-        .border(1.dp, if (selected) accent.copy(alpha = 0.6f) else Dark.Hairline, CircleShape)
-        .focusRing(CircleShape).clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 8.dp)) {
-        Text(label, style = MaterialTheme.typography.labelLarge, color = if (selected) accent else Dark.Mist)
+    Box(Modifier.focusRing(CircleShape).clip(CircleShape)
+        .background(if (selected) com.lordnordyx.yami.ui.theme.accentGradient()
+                    else androidx.compose.ui.graphics.Brush.linearGradient(listOf(Color.White.copy(alpha = 0.04f), Color.White.copy(alpha = 0.04f))))
+        .border(1.5.dp, if (selected) Color.Transparent else Dark.Hairline, CircleShape)
+        .clickable(onClick = onClick).padding(horizontal = 20.dp, vertical = 10.dp)) {
+        Text(label, style = MaterialTheme.typography.titleSmall, color = if (selected) Dark.Void else Dark.Mist)
     }
 }
 
 @Composable
 private fun HeroCard(g: Game, onPlay: () -> Unit, onOpen: () -> Unit) {
-    val shape = RoundedCornerShape(26.dp)
-    Box(Modifier.fillMaxWidth().height(230.dp).focusRing(shape, 3.dp).clip(shape).border(1.dp, Dark.Hairline, shape).clickable(onClick = onOpen)) {
-        Cover(g.coverPath, g.title, Modifier.fillMaxSize())
-        Column(Modifier.align(Alignment.BottomStart).padding(20.dp).padding(end = 120.dp)) {
-            Text("CONTINUE", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
-            Spacer(Modifier.height(4.dp))
-            Text(g.title, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold,
-                maxLines = 1, overflow = TextOverflow.Ellipsis, color = Dark.Ink)
-            Text("${formatPlaytime(g.playTimeSec)} · ${g.engineHint}", style = MaterialTheme.typography.bodySmall, color = Dark.Mist)
+    val shape = RoundedCornerShape(28.dp)
+    Box(Modifier.fillMaxWidth().height(230.dp).focusRing(shape, 3.dp).clip(shape)
+        .border(1.dp, androidx.compose.ui.graphics.Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.3f), Color.White.copy(alpha = 0.04f))), shape)
+        .clickable(onClick = onOpen)) {
+        Cover(g.coverPath, g.title, Modifier.fillMaxSize(), fade = false)
+        Box(Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Brush.horizontalGradient(
+            0f to Dark.Void.copy(alpha = 0.95f), 0.5f to Dark.Void.copy(alpha = 0.6f), 1f to Color.Transparent)))
+        Column(Modifier.align(Alignment.CenterStart).padding(24.dp).padding(end = 140.dp)) {
+            Box(Modifier.clip(CircleShape).background(com.lordnordyx.yami.ui.theme.accentGradient()).padding(horizontal = 12.dp, vertical = 4.dp)) {
+                Text("Continue", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold, color = Dark.Void)
+            }
+            Spacer(Modifier.height(10.dp))
+            Text(g.title, style = MaterialTheme.typography.headlineSmall.copy(fontSize = 26.sp),
+                maxLines = 2, overflow = TextOverflow.Ellipsis, color = Dark.Ink)
+            Text("${formatPlaytime(g.playTimeSec)} · ${g.engineHint}", style = MaterialTheme.typography.bodyMedium, color = Dark.Mist)
         }
-        PrimaryButton("Play", onPlay, Modifier.align(Alignment.BottomEnd).padding(18.dp), icon = Icons.Default.PlayArrow, height = 48.dp)
+        PrimaryButton("Play", onPlay, Modifier.align(Alignment.BottomEnd).padding(20.dp), icon = Icons.Default.PlayArrow, height = 52.dp)
     }
 }
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun GameCard(g: Game, compact: Boolean, onClick: () -> Unit, onLongClick: () -> Unit, onPlay: () -> Unit) {
-    val shape = RoundedCornerShape(if (compact) 18.dp else 22.dp)
+    val shape = RoundedCornerShape(if (compact) 20.dp else 24.dp)
     Column(Modifier.focusRing(shape, 3.dp).glass(shape)
         .combinedClickable(onClick = onClick, onLongClick = onLongClick, onDoubleClick = onPlay)) {
-        Box(Modifier.fillMaxWidth().aspectRatio(4f / 3f)) {
-            Cover(g.coverPath, g.title, Modifier.fillMaxSize())
-            if (g.favorite) Icon(Icons.Default.Star, "Favorite", Modifier.align(Alignment.TopEnd).padding(10.dp).size(18.dp),
-                tint = MaterialTheme.colorScheme.primary)
-            if (!compact) Box(Modifier.align(Alignment.BottomEnd).padding(10.dp).size(42.dp).focusRing(CircleShape, 3.dp).clip(CircleShape)
-                .background(MaterialTheme.colorScheme.primary).clickable(onClick = onPlay), contentAlignment = Alignment.Center) {
+        Box(Modifier.fillMaxWidth().aspectRatio(4f / 3f).padding(6.dp).clip(RoundedCornerShape(if (compact) 15.dp else 19.dp))) {
+            Cover(g.coverPath, g.title, Modifier.fillMaxSize(), fade = false)
+            if (g.favorite) Box(Modifier.align(Alignment.TopEnd).padding(8.dp).size(30.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.35f)),
+                contentAlignment = Alignment.Center) {
+                Icon(Icons.Default.Favorite, "Favorite", Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary)
+            }
+            if (!compact) Box(Modifier.align(Alignment.BottomEnd).padding(10.dp).size(44.dp).focusRing(CircleShape, 3.dp).clip(CircleShape)
+                .background(com.lordnordyx.yami.ui.theme.accentGradient()).clickable(onClick = onPlay), contentAlignment = Alignment.Center) {
                 Icon(Icons.Default.PlayArrow, "Play", tint = Dark.Void)
             }
         }
-        Column(Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
-            Text(g.title, style = MaterialTheme.typography.titleSmall, color = Dark.Ink,
+        Column(Modifier.padding(start = 14.dp, end = 14.dp, top = 4.dp, bottom = 12.dp)) {
+            Text(g.title, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary,
                 maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (!compact) Text("${g.engineHint} · ${formatPlaytime(g.playTimeSec)}", style = MaterialTheme.typography.bodySmall,
                 color = Dark.Mist, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -339,14 +365,17 @@ private fun ListRow(g: Game, onClick: () -> Unit, onLongClick: () -> Unit, onPla
         Cover(g.coverPath, g.title, Modifier.size(width = 92.dp, height = 69.dp).clip(RoundedCornerShape(12.dp)), fade = false)
         Column(Modifier.weight(1f).padding(horizontal = 14.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(g.title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                Text(g.title, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f, fill = false))
                 if (g.favorite) Icon(Icons.Default.Star, null, Modifier.padding(start = 6.dp).size(14.dp), tint = MaterialTheme.colorScheme.primary)
             }
             Text("${g.engineHint} · ${formatPlaytime(g.playTimeSec)}", style = MaterialTheme.typography.bodySmall, color = Dark.Mist)
         }
-        Box(Modifier.size(40.dp).focusRing(CircleShape, 3.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primary).clickable(onClick = onPlay),
-            contentAlignment = Alignment.Center) { Icon(Icons.Default.PlayArrow, "Play", tint = Dark.Void) }
+        Box(Modifier.focusRing(CircleShape, 3.dp).clip(CircleShape).border(1.5.dp, Dark.Mist.copy(alpha = 0.6f), CircleShape)
+            .clickable(onClick = onPlay).padding(horizontal = 20.dp, vertical = 10.dp)) {
+            Text("Play", style = MaterialTheme.typography.titleSmall, color = Dark.Ink)
+        }
     }
 }
 

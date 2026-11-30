@@ -9,6 +9,8 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -95,9 +97,18 @@ import java.io.File
  * before clickable/focusable in the chain.
  */
 /** Yami's pixel shapes: corners cut like a sprite's, not rounded. */
-val PanelCut = androidx.compose.foundation.shape.CutCornerShape(8.dp)
-val RowCut = androidx.compose.foundation.shape.CutCornerShape(5.dp)
-val ButtonCut = androidx.compose.foundation.shape.CutCornerShape(8.dp)
+val PanelCut = RoundedCornerShape(24.dp)
+val RowCut = RoundedCornerShape(14.dp)
+val ButtonCut = RoundedCornerShape(50)
+
+/** Shrinks a little while pressed and springs back - every tappable card and button. */
+fun Modifier.pressScale(source: androidx.compose.foundation.interaction.InteractionSource, amount: Float = 0.96f): Modifier = composed {
+    val pressed by source.collectIsPressedAsState()
+    val k by androidx.compose.animation.core.animateFloatAsState(if (pressed) amount else 1f,
+        androidx.compose.animation.core.spring(dampingRatio = 0.5f, stiffness = 600f), label = "press")
+    this.graphicsLayer { scaleX = k; scaleY = k }
+}
+
 
 fun Modifier.focusRing(shape: Shape = RoundedCornerShape(16.dp), width: Dp = 2.dp): Modifier = composed {
     var focused by remember { mutableStateOf(false) }
@@ -171,14 +182,20 @@ fun EclipseMark(modifier: Modifier = Modifier, color: Color = MaterialTheme.colo
 /** YAMI, set wide and light. */
 @Composable
 fun Wordmark(size: Int = 22) {
-    Text("YAMI", fontSize = size.sp, fontFamily = com.lordnordyx.yami.ui.theme.PixelCaps, letterSpacing = (size * 0.22f).sp,
+    Text("Yami", fontSize = size.sp, fontFamily = com.lordnordyx.yami.ui.theme.Poppins,
+        fontWeight = androidx.compose.ui.text.font.FontWeight.Bold, letterSpacing = (-0.3).sp,
         color = MaterialTheme.colorScheme.onBackground)
 }
 
-/** Frosted glass: a faint white wash with light catching the top edge. */
+/**
+ * Frosted glass: a translucent white wash, a sheen across the top half (light
+ * on a curved pane) and a bright top edge fading out towards the bottom.
+ */
 fun Modifier.glass(shape: androidx.compose.ui.graphics.Shape, strong: Boolean = false): Modifier = this
     .clip(shape)
     .background(if (strong) com.lordnordyx.yami.ui.theme.Glass.FillStrong else com.lordnordyx.yami.ui.theme.Glass.Fill)
+    .background(androidx.compose.ui.graphics.Brush.verticalGradient(
+        0f to com.lordnordyx.yami.ui.theme.Glass.Sheen, 0.5f to Color.Transparent))
     .border(1.dp, androidx.compose.ui.graphics.Brush.verticalGradient(
         listOf(com.lordnordyx.yami.ui.theme.Glass.EdgeTop, com.lordnordyx.yami.ui.theme.Glass.EdgeBottom)), shape)
 
@@ -218,7 +235,7 @@ fun Cover(path: String?, title: String, modifier: Modifier = Modifier, fade: Boo
                 Text(title.take(18), style = MaterialTheme.typography.labelSmall, color = Dark.Faint, maxLines = 1)
             }
         }
-        if (fade) Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.45f to Color.Transparent, 1f to Color(0xF2000000))))
+        if (fade) Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.45f to Color.Transparent, 1f to Color(0xF2070B17))))
     }
 }
 
@@ -234,9 +251,13 @@ fun formatPlaytime(sec: Long): String = when {
 fun YamiTopBar(title: String, onBack: (() -> Unit)?, actions: @Composable RowScope.() -> Unit = {}) {
     Row(Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 4.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically) {
-        if (onBack != null) IconButton(onBack, Modifier.focusRing(CircleShape)) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") }
-        else Spacer(Modifier.width(12.dp))
-        Text(title, style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f),
+        if (onBack != null) {
+            Spacer(Modifier.width(8.dp))
+            Box(Modifier.size(44.dp).focusRing(CircleShape).glass(CircleShape, strong = true).clickable(onClick = onBack),
+                contentAlignment = Alignment.Center) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back", tint = Dark.Ink) }
+            Spacer(Modifier.width(14.dp))
+        } else Spacer(Modifier.width(16.dp))
+        Text(title, style = MaterialTheme.typography.headlineSmall.copy(fontSize = 24.sp), modifier = Modifier.weight(1f),
             maxLines = 1, overflow = TextOverflow.Ellipsis)
         actions()
     }
@@ -262,11 +283,9 @@ fun YamiPage(title: String, onBack: (() -> Unit)?, actions: @Composable RowScope
 @Composable
 fun Section(title: String?, content: @Composable ColumnScope.() -> Unit) {
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)) {
-        if (!title.isNullOrBlank()) Row(Modifier.padding(start = 6.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.size(6.dp).background(MaterialTheme.colorScheme.primary))
-            Spacer(Modifier.width(8.dp))
-            Text(title.uppercase(), style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp), color = Dark.Mist)
-        }
+        if (!title.isNullOrBlank()) Text(title, style = MaterialTheme.typography.titleLarge.copy(fontSize = 19.sp,
+            fontWeight = androidx.compose.ui.text.font.FontWeight.Bold), color = Dark.Ink,
+            modifier = Modifier.padding(start = 6.dp, top = 6.dp, bottom = 10.dp))
         Column(Modifier.fillMaxWidth().glass(PanelCut).padding(vertical = 4.dp)) { content() }
     }
 }
@@ -407,23 +426,49 @@ fun SliderRow(title: String, value: Float, range: ClosedFloatingPointRange<Float
 }
 
 // ================================================================ buttons
+/**
+ * The main action: a pill filled with the accent gradient, a soft glow under
+ * it and a slow sheen sliding across; it squashes a little when pressed.
+ */
 @Composable
 fun PrimaryButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, icon: ImageVector? = null, height: Dp = 52.dp) {
-    Button(onClick, modifier.focusRing(ButtonCut, 3.dp).height(height), shape = ButtonCut,
-        colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary, contentColor = Dark.Void),
-        contentPadding = PaddingValues(horizontal = 22.dp)) {
-        if (icon != null) { Icon(icon, null, Modifier.size(20.dp)); Spacer(Modifier.width(8.dp)) }
-        Text(text, style = MaterialTheme.typography.titleLarge.copy(fontSize = 18.sp))
+    val src = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+    val accent = MaterialTheme.colorScheme.primary
+    val grad = com.lordnordyx.yami.ui.theme.accentGradient()
+    val t = androidx.compose.animation.core.rememberInfiniteTransition(label = "btn")
+    val sheen by t.animateFloat(-0.5f, 1.5f, androidx.compose.animation.core.infiniteRepeatable(
+        androidx.compose.animation.core.tween(3200, delayMillis = 800, easing = androidx.compose.animation.core.LinearEasing)), label = "sheen")
+    Row(modifier.pressScale(src).height(height)
+        .drawBehind {
+            // glow under the pill
+            drawRoundRect(accent.copy(alpha = 0.28f), Offset(6.dp.toPx(), 6.dp.toPx()),
+                androidx.compose.ui.geometry.Size(size.width - 12.dp.toPx(), size.height),
+                androidx.compose.ui.geometry.CornerRadius(size.height / 2))
+        }
+        .focusRing(ButtonCut, 3.dp).clip(ButtonCut).background(grad)
+        .drawWithContent {
+            drawContent()
+            val x = sheen * size.width
+            drawRect(Brush.horizontalGradient(listOf(Color.Transparent, Color.White.copy(alpha = 0.22f), Color.Transparent),
+                x - size.height, x + size.height))
+            drawRect(Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.18f), Color.Transparent), 0f, size.height / 2))
+        }
+        .clickable(interactionSource = src, indication = null, onClick = onClick)
+        .padding(horizontal = 24.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
+        if (icon != null) { Icon(icon, null, Modifier.size(20.dp), tint = Dark.Void); Spacer(Modifier.width(8.dp)) }
+        Text(text, style = MaterialTheme.typography.titleMedium.copy(fontSize = 16.sp), color = Dark.Void, maxLines = 1)
     }
 }
 
+/** The secondary action: a glass pill. */
 @Composable
 fun GhostButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, icon: ImageVector? = null, height: Dp = 52.dp) {
-    OutlinedButton(onClick, modifier.focusRing(ButtonCut).height(height), shape = ButtonCut, border = BorderStroke(2.dp, Dark.Hairline),
-        colors = ButtonDefaults.outlinedButtonColors(contentColor = Dark.Ink),
-        contentPadding = PaddingValues(horizontal = 20.dp)) {
-        if (icon != null) { Icon(icon, null, Modifier.size(18.dp)); Spacer(Modifier.width(8.dp)) }
-        Text(text, style = MaterialTheme.typography.titleLarge.copy(fontSize = 16.sp))
+    val src = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+    Row(modifier.pressScale(src).height(height).focusRing(ButtonCut).glass(ButtonCut, strong = true)
+        .clickable(interactionSource = src, indication = null, onClick = onClick)
+        .padding(horizontal = 22.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
+        if (icon != null) { Icon(icon, null, Modifier.size(18.dp), tint = Dark.Ink); Spacer(Modifier.width(8.dp)) }
+        Text(text, style = MaterialTheme.typography.titleMedium.copy(fontSize = 15.sp), color = Dark.Ink, maxLines = 1)
     }
 }
 

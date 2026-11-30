@@ -14,6 +14,14 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.offset
+import androidx.compose.material.icons.outlined.Memory
+import androidx.compose.material.icons.outlined.Event
+import androidx.compose.material.icons.outlined.Replay
+import androidx.compose.material.icons.outlined.Schedule
+import androidx.compose.material.icons.outlined.FavoriteBorder
+import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -103,8 +111,6 @@ fun GameDetailScreen(vm: LibraryViewModel, id: String, back: () -> Unit, openSet
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).navigationBarsPadding()) {
             GameHero(vm, g, back = back, onFavorite = { vm.toggleFavorite(id) }, onPlay = { vm.play(ctx, id) },
                 onOptimize = { vm.optimize(id, thenPlay = false, ctx = ctx) })
-
-            Screenshots(g)
 
             Section("Game") {
                 NavRow("Settings", if (g.useGlobalSettings) "Following the game defaults" else "Tuned for this game",
@@ -216,147 +222,141 @@ fun DarkDialog(title: String, onDismiss: () -> Unit, confirm: Pair<String, () ->
 
 // ================================================================ hero
 /**
- * The game's page opens like a console's game hero: its title art whole and
- * crisp over a blurred, dimmed copy of itself, the title in the pixel face,
- * stats as small tiles and the big Play button - side by side on a wide
- * screen, stacked on a phone.
+ * The game's page opens on its pictures - the title art and the player's own
+ * screenshots, swipeable, with page dots - under a rounded hero; the title
+ * sits in a glass pill across its lower edge, then stat cards, then a full
+ * width gradient Play button.
  */
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 private fun GameHero(vm: LibraryViewModel, g: com.lordnordyx.yami.data.Game, back: () -> Unit, onFavorite: () -> Unit,
                      onPlay: () -> Unit, onOptimize: () -> Unit) {
+    val ctx = LocalContext.current
     val accent = MaterialTheme.colorScheme.primary
-    var art by remember(g.coverPath) { mutableStateOf<android.graphics.Bitmap?>(null) }
-    androidx.compose.runtime.LaunchedEffect(g.coverPath) { art = g.coverPath?.let { com.lordnordyx.yami.ui.CoverCache.load(it, 960) } }
+    var snaps by remember(g.id) { mutableStateOf<List<android.net.Uri>>(emptyList()) }
+    androidx.compose.runtime.LaunchedEffect(g.id) {
+        snaps = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { com.lordnordyx.yami.ui.Snaps.list(ctx, g.title) }
+    }
+    val pages = 1 + snaps.size
+    val pager = androidx.compose.foundation.pager.rememberPagerState { pages }
+    var viewing by remember { mutableStateOf<Int?>(null) }
     androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth()) {
         val wide = maxWidth > 600.dp
-        Box(Modifier.fillMaxWidth().height(if (wide) 330.dp else 470.dp)) {
-            art?.let {
-                androidx.compose.foundation.Image(it.asImageBitmap(), null, Modifier.fillMaxSize()
-                    .then(if (android.os.Build.VERSION.SDK_INT >= 31) Modifier.blur(32.dp) else Modifier)
-                    .graphicsLayer { alpha = 0.5f; scaleX = 1.15f; scaleY = 1.15f },
-                    contentScale = androidx.compose.ui.layout.ContentScale.Crop)
-            }
-            Box(Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Brush.verticalGradient(
-                listOf(Color.Black.copy(alpha = 0.35f), Color.Transparent, Dark.Void))))
-            val artBox: @Composable (Modifier) -> Unit = { m ->
-                Box(m.clip(androidx.compose.foundation.shape.CutCornerShape(6.dp)).background(Color.Black)
-                    .border(2.dp, accent.copy(alpha = 0.7f), androidx.compose.foundation.shape.CutCornerShape(6.dp)).padding(3.dp)) {
-                    art?.let {
-                        androidx.compose.foundation.Image(it.asImageBitmap(), g.title, Modifier.fillMaxSize(),
-                            contentScale = androidx.compose.ui.layout.ContentScale.Fit,
-                            filterQuality = androidx.compose.ui.graphics.FilterQuality.None)
-                    } ?: com.lordnordyx.yami.ui.EclipseMark(Modifier.size(80.dp).align(Alignment.Center))
-                }
-            }
-            val ratio = art?.let { it.width.toFloat() / it.height } ?: (4f / 3f)
-            if (wide) {
-                Row(Modifier.fillMaxSize().statusBarsPadding().padding(start = 24.dp, end = 24.dp, top = 56.dp, bottom = 16.dp),
-                    horizontalArrangement = Arrangement.spacedBy(28.dp), verticalAlignment = Alignment.CenterVertically) {
-                    artBox(Modifier.fillMaxHeight().aspectRatio(ratio))
-                    HeroInfo(g, accent, onPlay, onOptimize, Modifier.weight(1f))
-                }
-            } else {
-                Column(Modifier.fillMaxSize().statusBarsPadding().padding(start = 18.dp, end = 18.dp, top = 56.dp, bottom = 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                    artBox(Modifier.fillMaxWidth().aspectRatio(ratio).weight(1f, fill = false))
-                    HeroInfo(g, accent, onPlay, onOptimize, Modifier.fillMaxWidth())
-                }
-            }
-            Row(Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 8.dp, vertical = 6.dp)) {
-                RoundIcon({ Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") }, back)
-                Spacer(Modifier.weight(1f))
-                RoundIcon({
-                    Icon(if (g.favorite) Icons.Default.Star else Icons.Default.StarBorder, "Favorite",
-                        tint = if (g.favorite) Color(0xFFFFD45C) else Dark.Ink)
-                }, onFavorite)
-            }
-        }
-    }
-}
-
-@Composable
-private fun HeroInfo(g: com.lordnordyx.yami.data.Game, accent: Color, onPlay: () -> Unit, onOptimize: () -> Unit, modifier: Modifier) {
-    Column(modifier) {
-        Text(g.engineHint.ifBlank { "RPG Maker" }.uppercase(), style = androidx.compose.ui.text.TextStyle(
-            fontFamily = com.lordnordyx.yami.ui.theme.PixelCaps, fontSize = 12.sp, letterSpacing = 1.sp, color = accent))
-        Spacer(Modifier.height(6.dp))
-        Text(g.title, maxLines = 2, overflow = TextOverflow.Ellipsis, style = androidx.compose.ui.text.TextStyle(
-            fontFamily = com.lordnordyx.yami.ui.theme.PixelTitle, fontSize = 30.sp, color = Dark.Ink, lineHeight = 36.sp,
-            shadow = androidx.compose.ui.graphics.Shadow(accent.copy(alpha = 0.5f), androidx.compose.ui.geometry.Offset(0f, 4f), 0f)))
-        Spacer(Modifier.height(14.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            StatTile("Played", formatPlaytime(g.playTimeSec), Modifier.weight(1f))
-            StatTile("Last", if (g.lastPlayed > 0) DateFormat.getDateInstance(DateFormat.SHORT).format(Date(g.lastPlayed)) else "—", Modifier.weight(1f))
-            StatTile("Runs", g.launches.toString(), Modifier.weight(1f))
-            StatTile("Engine", "RGSS${g.rgssVersion}", Modifier.weight(1f))
-        }
-        Spacer(Modifier.height(14.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-            PrimaryButton(if (g.lastPlayed > 0) "Continue" else "Play", onPlay, Modifier.weight(1f), icon = Icons.Default.PlayArrow, height = 56.dp)
-            GhostButton(if (g.optimize == null) "Optimize" else "Re-optimize", onOptimize, icon = Icons.Outlined.AutoFixHigh, height = 56.dp)
-        }
-    }
-}
-
-// ================================================================ screenshots
-/** The player's screenshots of this game, newest first; tap one to see it full screen. */
-@Composable
-private fun Screenshots(g: com.lordnordyx.yami.data.Game) {
-    val ctx = LocalContext.current
-    var uris by remember(g.id) { mutableStateOf<List<android.net.Uri>>(emptyList()) }
-    var open by remember { mutableStateOf<Int?>(null) }
-    androidx.compose.runtime.LaunchedEffect(g.id) {
-        uris = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { com.lordnordyx.yami.ui.Snaps.list(ctx, g.title) }
-    }
-    Section("Screenshots") {
-        if (uris.isEmpty()) {
-            Text("Take screenshots from the in-game menu. They show up here and on the launcher.",
-                style = MaterialTheme.typography.bodySmall, color = Dark.Mist, modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp))
-        } else {
-            androidx.compose.foundation.lazy.LazyRow(contentPadding = androidx.compose.foundation.layout.PaddingValues(12.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                items(uris.size) { i ->
-                    var b by remember(uris[i]) { mutableStateOf<android.graphics.Bitmap?>(null) }
-                    androidx.compose.runtime.LaunchedEffect(uris[i]) {
-                        b = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { com.lordnordyx.yami.ui.Snaps.load(ctx, uris[i], 480) }
+        Column(Modifier.fillMaxWidth()) {
+            val heroShape = RoundedCornerShape(bottomStart = 36.dp, bottomEnd = 36.dp)
+            Box(Modifier.fillMaxWidth().height(if (wide) 340.dp else 400.dp).clip(heroShape)
+                .background(androidx.compose.ui.graphics.Brush.linearGradient(listOf(accent.copy(alpha = 0.45f),
+                    com.lordnordyx.yami.ui.theme.partner(accent).copy(alpha = 0.3f), Dark.Shade)))) {
+                androidx.compose.foundation.pager.HorizontalPager(pager, Modifier.fillMaxSize()) { page ->
+                    var b by remember(page, snaps.size) { mutableStateOf<android.graphics.Bitmap?>(null) }
+                    androidx.compose.runtime.LaunchedEffect(page, snaps.size) {
+                        b = if (page == 0) g.coverPath?.let { com.lordnordyx.yami.ui.CoverCache.load(it, 960) }
+                            else kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                com.lordnordyx.yami.ui.Snaps.load(ctx, snaps[page - 1], 1280) }
                     }
-                    Box(Modifier.height(120.dp).aspectRatio(4f / 3f).clip(RoundedCornerShape(10.dp)).background(Color.Black)
-                        .focusRing(RoundedCornerShape(10.dp)).clickable { open = i }) {
+                    Box(Modifier.fillMaxSize().clickable(enabled = page > 0) { viewing = page - 1 }) {
                         b?.let {
-                            androidx.compose.foundation.Image(it.asImageBitmap(), "Screenshot ${i + 1}", Modifier.fillMaxSize(),
-                                contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                            androidx.compose.foundation.Image(it.asImageBitmap(), null, Modifier.fillMaxSize()
+                                .then(if (android.os.Build.VERSION.SDK_INT >= 31) Modifier.blur(36.dp) else Modifier)
+                                .graphicsLayer { alpha = 0.6f; scaleX = 1.2f; scaleY = 1.2f },
+                                contentScale = androidx.compose.ui.layout.ContentScale.Crop)
+                            androidx.compose.foundation.Image(it.asImageBitmap(), g.title,
+                                Modifier.fillMaxSize().statusBarsPadding().padding(top = 56.dp, bottom = 40.dp, start = 24.dp, end = 24.dp),
+                                contentScale = androidx.compose.ui.layout.ContentScale.Fit,
                                 filterQuality = androidx.compose.ui.graphics.FilterQuality.None)
-                        }
+                        } ?: com.lordnordyx.yami.ui.EclipseMark(Modifier.size(120.dp).align(Alignment.Center))
                     }
+                }
+                Box(Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Brush.verticalGradient(
+                    0f to Dark.Void.copy(alpha = 0.45f), 0.25f to Color.Transparent, 0.8f to Color.Transparent, 1f to Dark.Void.copy(alpha = 0.7f))))
+                if (pages > 1) Row(Modifier.align(Alignment.BottomCenter).padding(bottom = 44.dp)) {
+                    for (i in 0 until pages) {
+                        val w by androidx.compose.animation.core.animateDpAsState(if (i == pager.currentPage) 26.dp else 10.dp, label = "dot")
+                        Box(Modifier.padding(horizontal = 3.dp).height(6.dp).width(w).clip(CircleShape)
+                            .background(if (i == pager.currentPage) accent else Color.White.copy(alpha = 0.45f)))
+                    }
+                }
+                Row(Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 14.dp, vertical = 10.dp)) {
+                    HeroCircle(back) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back", tint = Dark.Ink) }
+                    Spacer(Modifier.weight(1f))
+                    HeroCircle(onFavorite) {
+                        Icon(if (g.favorite) Icons.Default.Favorite else Icons.Outlined.FavoriteBorder, "Favorite",
+                            tint = if (g.favorite) accent else Dark.Ink)
+                    }
+                }
+            }
+            // the title, in a pill across the hero's edge
+            Box(Modifier.fillMaxWidth().offset(y = (-30).dp), contentAlignment = Alignment.Center) {
+                Box(Modifier.widthIn(max = 560.dp).clip(RoundedCornerShape(24.dp)).background(Dark.Abyss)
+                    .glass(RoundedCornerShape(24.dp), strong = true).padding(horizontal = 30.dp, vertical = 13.dp)) {
+                    Text(g.title, style = MaterialTheme.typography.headlineSmall.copy(fontSize = 24.sp), color = accent,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
+            Column(Modifier.fillMaxWidth().offset(y = (-14).dp).padding(horizontal = 18.dp).widthIn(max = 900.dp)
+                .align(Alignment.CenterHorizontally)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    StatCard(Icons.Outlined.Schedule, "Played", formatPlaytime(g.playTimeSec), Modifier.weight(1f))
+                    StatCard(Icons.Outlined.Replay, "Sessions", g.launches.toString(), Modifier.weight(1f))
+                    StatCard(Icons.Outlined.Event, "Last",
+                        if (g.lastPlayed > 0) DateFormat.getDateInstance(DateFormat.SHORT).format(Date(g.lastPlayed)) else "Never", Modifier.weight(1f))
+                    if (wide) StatCard(Icons.Outlined.Memory, "Engine", "RGSS${g.rgssVersion}", Modifier.weight(1f))
+                }
+                Spacer(Modifier.height(16.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    PrimaryButton(if (g.lastPlayed > 0) "Continue" else "Play", onPlay, Modifier.weight(1f), icon = Icons.Default.PlayArrow, height = 58.dp)
+                    GhostButton(if (g.optimize == null) "Optimize" else "Re-optimize", onOptimize, icon = Icons.Outlined.AutoFixHigh, height = 58.dp)
                 }
             }
         }
     }
-    open?.let { start ->
-        var i by remember(start) { mutableIntStateOf(start) }
-        var b by remember { mutableStateOf<android.graphics.Bitmap?>(null) }
-        androidx.compose.runtime.LaunchedEffect(i) {
-            b = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { com.lordnordyx.yami.ui.Snaps.load(ctx, uris[i], 1920) }
-        }
-        androidx.compose.ui.window.Dialog({ open = null },
-            androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)) {
-            Box(Modifier.fillMaxSize().background(Color.Black).clickable { open = null }
-                .onPreviewKeyEvent { e ->
-                    if (e.type != androidx.compose.ui.input.key.KeyEventType.KeyDown) return@onPreviewKeyEvent false
-                    when (e.nativeKeyEvent.keyCode) {
-                        android.view.KeyEvent.KEYCODE_DPAD_LEFT, android.view.KeyEvent.KEYCODE_BUTTON_L1 -> { i = (i - 1 + uris.size) % uris.size; true }
-                        android.view.KeyEvent.KEYCODE_DPAD_RIGHT, android.view.KeyEvent.KEYCODE_BUTTON_R1 -> { i = (i + 1) % uris.size; true }
-                        else -> false
-                    }
-                }, contentAlignment = Alignment.Center) {
-                b?.let {
-                    androidx.compose.foundation.Image(it.asImageBitmap(), "Screenshot", Modifier.fillMaxSize(),
-                        contentScale = androidx.compose.ui.layout.ContentScale.Fit,
-                        filterQuality = androidx.compose.ui.graphics.FilterQuality.None)
+    viewing?.let { start -> SnapViewer(snaps, start) { viewing = null } }
+}
+
+@Composable
+private fun HeroCircle(onClick: () -> Unit, icon: @Composable () -> Unit) {
+    Box(Modifier.size(48.dp).focusRing(CircleShape).glass(CircleShape, strong = true).clickable(onClick = onClick),
+        contentAlignment = Alignment.Center) { icon() }
+}
+
+@Composable
+private fun StatCard(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, value: String, modifier: Modifier) {
+    val shape = RoundedCornerShape(22.dp)
+    Column(modifier.glass(shape).padding(vertical = 16.dp, horizontal = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Icon(icon, null, Modifier.size(24.dp), tint = MaterialTheme.colorScheme.primary)
+        Spacer(Modifier.height(8.dp))
+        Text(label, style = MaterialTheme.typography.titleSmall, color = Dark.Ink, maxLines = 1)
+        Text(value, style = MaterialTheme.typography.bodySmall, color = Dark.Mist, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+/** Screenshots full screen; left/right or LB/RB to flip, tap to close. */
+@Composable
+private fun SnapViewer(uris: List<android.net.Uri>, start: Int, onClose: () -> Unit) {
+    if (uris.isEmpty()) return
+    val ctx = LocalContext.current
+    var i by remember(start) { mutableIntStateOf(start.coerceIn(0, uris.size - 1)) }
+    var b by remember { mutableStateOf<android.graphics.Bitmap?>(null) }
+    androidx.compose.runtime.LaunchedEffect(i) {
+        b = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { com.lordnordyx.yami.ui.Snaps.load(ctx, uris[i], 1920) }
+    }
+    androidx.compose.ui.window.Dialog(onClose, androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)) {
+        Box(Modifier.fillMaxSize().background(Color.Black).clickable { onClose() }
+            .onPreviewKeyEvent { e ->
+                if (e.type != androidx.compose.ui.input.key.KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                when (e.nativeKeyEvent.keyCode) {
+                    android.view.KeyEvent.KEYCODE_DPAD_LEFT, android.view.KeyEvent.KEYCODE_BUTTON_L1 -> { i = (i - 1 + uris.size) % uris.size; true }
+                    android.view.KeyEvent.KEYCODE_DPAD_RIGHT, android.view.KeyEvent.KEYCODE_BUTTON_R1 -> { i = (i + 1) % uris.size; true }
+                    else -> false
                 }
-                Text("${i + 1} / ${uris.size}   ◀ ▶", style = MaterialTheme.typography.labelMedium, color = Dark.Mist,
-                    modifier = Modifier.align(Alignment.BottomCenter).padding(16.dp))
+            }, contentAlignment = Alignment.Center) {
+            b?.let {
+                androidx.compose.foundation.Image(it.asImageBitmap(), "Screenshot", Modifier.fillMaxSize(),
+                    contentScale = androidx.compose.ui.layout.ContentScale.Fit,
+                    filterQuality = androidx.compose.ui.graphics.FilterQuality.None)
             }
+            Text("${i + 1} / ${uris.size}", style = MaterialTheme.typography.labelMedium, color = Dark.Ink,
+                modifier = Modifier.align(Alignment.BottomCenter).padding(16.dp).glass(CircleShape).padding(horizontal = 14.dp, vertical = 6.dp))
         }
     }
 }
