@@ -42,6 +42,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CutCornerShape
@@ -64,6 +66,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.FocusRequester
@@ -192,22 +195,23 @@ fun Launcher(
     ) {
         val wide = maxWidth > maxHeight * 1.1f
         val railW = (maxWidth * 0.27f).coerceIn(230.dp, 360.dp)
-        Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(horizontal = 12.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            TitleBar(accent, Modifier.enter(0, dy = -20f))
+        Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(horizontal = 16.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            TitleBar(accent, games.size, Modifier.enter(0, dy = -20f))
             if (wide) {
-                Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    // scrolls only if a small screen can't fit the whole menu
                     Column(Modifier.width(railW).fillMaxHeight().enter(1, dx = -40f)
-                        .pixelPanel(accent).padding(14.dp)) {
+                        .pixelPanel(accent).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 18.dp)) {
                         GameLogo(game, accent)
-                        Spacer(Modifier.height(14.dp))
+                        Spacer(Modifier.height(18.dp))
                         MainMenu(game, accent, firstFocus, onPlay, onOpen, onLibraryView, onAdd, onSettings)
                     }
-                    Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         Stage(vm, game, accent, Modifier.weight(1f).fillMaxWidth().enter(2, dy = 16f))
-                        Row(Modifier.height(132.dp).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Row(Modifier.height(150.dp).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                             Shelf(games, sel, accent, shelf, Modifier.weight(1.25f).fillMaxHeight().enter(3, dy = 30f),
-                                onSelect = { index = it }, onPlay = { onPlay(games[it]) })
+                                onSelect = { index = it }, onPlay = { onPlay(games[it]) }, onAdd = onAdd)
                             Dialogue(vm, game, accent, Modifier.weight(1f).fillMaxHeight().enter(4, dy = 30f))
                         }
                     }
@@ -221,18 +225,19 @@ fun Launcher(
                         MainMenu(game, accent, firstFocus, onPlay, onOpen, onLibraryView, onAdd, onSettings)
                     }
                 }
-                Shelf(games, sel, accent, shelf, Modifier.fillMaxWidth().height(124.dp).enter(3, dy = 30f),
-                    onSelect = { index = it }, onPlay = { onPlay(games[it]) })
+                Shelf(games, sel, accent, shelf, Modifier.fillMaxWidth().height(150.dp).enter(3, dy = 30f),
+                    onSelect = { index = it }, onPlay = { onPlay(games[it]) }, onAdd = onAdd)
                 Dialogue(vm, game, accent, Modifier.fillMaxWidth().weight(1f).enter(4, dy = 30f))
             }
-            StatusBar(game, games.size, accent, Modifier.enter(0, dy = 20f))
         }
     }
 }
 
 // ================================================================ top bar
 @Composable
-private fun TitleBar(accent: Color, modifier: Modifier) {
+private fun TitleBar(accent: Color, count: Int, modifier: Modifier) {
+    val t = rememberInfiniteTransition(label = "status")
+    val pulse by t.animateFloat(0.4f, 1f, infiniteRepeatable(tween(1100), RepeatMode.Reverse), label = "pulse")
     val ctx = LocalContext.current
     var now by remember { mutableStateOf(System.currentTimeMillis()) }
     var battery by remember { mutableIntStateOf(-1) }
@@ -245,24 +250,28 @@ private fun TitleBar(accent: Color, modifier: Modifier) {
             delay(15_000)
         }
     }
-    Row(modifier.fillMaxWidth().height(36.dp).pixelPanel(accent).padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-        EclipseMark(Modifier.size(22.dp))
-        Spacer(Modifier.width(8.dp))
-        Text("YAMI", style = capsText(13, Dark.Ink))
-        Text("  ▸  ", style = capsText(11, accent))
-        Text("LAUNCHER", style = capsText(11, Dark.Mist))
+    Row(modifier.fillMaxWidth().height(44.dp).pixelPanel(accent).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+        EclipseMark(Modifier.size(24.dp))
+        Spacer(Modifier.width(10.dp))
+        Text("YAMI", style = capsText(14, Dark.Ink))
+        Text("  ▸  ", style = capsText(12, accent))
+        Text("LAUNCHER", style = capsText(12, Dark.Mist))
+        Spacer(Modifier.width(18.dp))
+        Box(Modifier.size(8.dp).graphicsLayer { alpha = pulse }.background(Color(0xFF4CE07A)))
+        Spacer(Modifier.width(6.dp))
+        Text("$count GAMES", style = capsText(11, Color(0xFF4CE07A)))
         Spacer(Modifier.weight(1f))
         ButtonHint("LB", "RB", "GAME")
-        Spacer(Modifier.width(12.dp))
-        ButtonHint("Y", null, "OPTIONS")
         Spacer(Modifier.width(16.dp))
+        ButtonHint("Y", null, "OPTIONS")
+        Spacer(Modifier.width(20.dp))
         if (battery >= 0) {
             BatteryGlyph(battery, accent)
             Spacer(Modifier.width(6.dp))
-            Text("$battery%", style = capsText(10, Dark.Mist))
-            Spacer(Modifier.width(14.dp))
+            Text("$battery%", style = capsText(11, Dark.Ink))
+            Spacer(Modifier.width(18.dp))
         }
-        Text(SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(now)), style = capsText(13, Dark.Ink))
+        Text(SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(now)), style = capsText(15, Dark.Ink))
     }
 }
 
@@ -271,16 +280,16 @@ private fun ButtonHint(a: String, b: String?, label: String) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         KeyCap(a)
         if (b != null) { Spacer(Modifier.width(3.dp)); KeyCap(b) }
-        Spacer(Modifier.width(5.dp))
-        Text(label, style = capsText(9, Dark.Faint))
+        Spacer(Modifier.width(6.dp))
+        Text(label, style = capsText(11, Dark.Mist))
     }
 }
 
 @Composable
 private fun KeyCap(t: String) {
     Box(Modifier.clip(SmallCut).background(Color(0xFF1C1C27)).border(1.dp, Color(0xFF34344A), SmallCut)
-        .padding(horizontal = 5.dp, vertical = 1.dp)) {
-        Text(t, style = capsText(9, Dark.Ink))
+        .padding(horizontal = 6.dp, vertical = 2.dp)) {
+        Text(t, style = capsText(11, Dark.Ink))
     }
 }
 
@@ -307,13 +316,13 @@ private fun GameLogo(g: Game, accent: Color) {
     val bob by t.animateFloat(0f, 1f, infiniteRepeatable(tween(2400, easing = LinearEasing), RepeatMode.Restart), label = "bob")
     Column(Modifier.fillMaxWidth()) {
         Text(g.title.uppercase(), maxLines = 2, overflow = TextOverflow.Ellipsis,
-            style = pixelText(if (g.title.length > 22) 20 else 25, Dark.Ink, accent.copy(alpha = 0.55f)),
+            style = pixelText(if (g.title.length > 16) 21 else 26, Dark.Ink, accent.copy(alpha = 0.55f)),
             modifier = Modifier.offset(y = (sin(bob * 2 * PI) * 2).dp))
         Spacer(Modifier.height(6.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.size(6.dp).background(accent))
             Spacer(Modifier.width(6.dp))
-            Text(g.engineHint.ifBlank { rgssName(g.rgssVersion) }.uppercase(), style = capsText(9, accent), maxLines = 1,
+            Text(g.engineHint.ifBlank { rgssName(g.rgssVersion) }.uppercase(), style = capsText(11, accent), maxLines = 1,
                 overflow = TextOverflow.Ellipsis)
             if (g.favorite) {
                 Spacer(Modifier.width(6.dp))
@@ -331,12 +340,11 @@ private fun MainMenu(
     g: Game, accent: Color, firstFocus: FocusRequester,
     onPlay: (Game) -> Unit, onOpen: (Game) -> Unit, onLibraryView: () -> Unit, onAdd: () -> Unit, onSettings: () -> Unit,
 ) {
-    Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         MenuItem(if (g.lastPlayed > 0) "Continue" else "Start", Icons.Default.PlayArrow, accent, primary = true,
             modifier = Modifier.focusRequester(firstFocus)) { onPlay(g) }
         MenuItem("Game options", Icons.Outlined.Tune, accent) { onOpen(g) }
         MenuItem("All games", Icons.Outlined.GridView, accent, onClick = onLibraryView)
-        MenuItem("Add game", Icons.Outlined.Add, accent, onClick = onAdd)
         MenuItem("Settings", Icons.Outlined.Settings, accent, onClick = onSettings)
     }
 }
@@ -351,7 +359,7 @@ private fun MenuItem(label: String, icon: ImageVector, accent: Color, primary: B
     val bounce by t.animateFloat(0f, 1f, infiniteRepeatable(tween(560, easing = LinearEasing), RepeatMode.Reverse), label = "b")
     val shine by t.animateFloat(-0.4f, 1.4f, infiniteRepeatable(tween(2600, easing = LinearEasing), RepeatMode.Restart), label = "s")
     val lift by animateFloatAsState(if (focused) 1f else 0f, spring(dampingRatio = 0.55f, stiffness = 500f), label = "lift")
-    val h = if (primary) 50.dp else 40.dp
+    val h = if (primary) 54.dp else 46.dp
     Box(modifier.fillMaxWidth().height(h)) {
         // the cursor sits in the margin to the left of the button
         if (focused) Text("▶", style = pixelText(14, accent), modifier = Modifier.align(Alignment.CenterStart).offset(x = (bounce * 3).dp))
@@ -360,7 +368,7 @@ private fun MenuItem(label: String, icon: ImageVector, accent: Color, primary: B
             focused -> Brush.verticalGradient(listOf(accent.copy(alpha = 0.28f), accent.copy(alpha = 0.14f)))
             else -> Brush.verticalGradient(listOf(Color(0xFF191924), Color(0xFF111119)))
         }
-        Row(Modifier.padding(start = 18.dp).fillMaxSize()
+        Row(Modifier.padding(start = 20.dp, end = 4.dp).fillMaxSize()
             .graphicsLayer { translationX = lift * 4.dp.toPx(); scaleX = 1f + lift * 0.02f; scaleY = 1f + lift * 0.02f }
             .clip(SmallCut).background(fill)
             .border(2.dp, if (focused) (if (primary) Color.White else accent) else Color(0xFF2A2A38), SmallCut)
@@ -377,11 +385,11 @@ private fun MenuItem(label: String, icon: ImageVector, accent: Color, primary: B
                 }
             }
             .clickable(interactionSource = src, indication = null, onClick = onClick)
-            .padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            .padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
             val ink = if (primary) Dark.Void else if (focused) Dark.Ink else Dark.Mist
             Icon(icon, null, Modifier.size(if (primary) 22.dp else 18.dp), tint = ink)
-            Spacer(Modifier.width(10.dp))
-            Text(label, style = pixelText(if (primary) 20 else 16, ink, if (primary) Color.White.copy(alpha = 0.35f) else Color.Black),
+            Spacer(Modifier.width(12.dp))
+            Text(label, style = pixelText(if (primary) 21 else 17, ink, if (primary) Color.White.copy(alpha = 0.35f) else Color.Black),
                 maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
@@ -421,11 +429,19 @@ private fun Stage(vm: LibraryViewModel, g: Game, accent: Color, modifier: Modifi
     Box(modifier.pixelPanel(accent, fill = Color.Black).padding(4.dp).clip(CutCornerShape(3.dp))) {
         val b = shown
         if (b != null) {
-            Image(b.asImageBitmap(), g.title, Modifier.fillMaxSize().graphicsLayer {
-                val z = 1.08f + 0.04f * pan
-                scaleX = z; scaleY = z
-                translationX = (pan - 0.5f) * size.width * 0.05f
-            }, contentScale = ContentScale.Crop, filterQuality = FilterQuality.None)
+            // behind: the same art, filling the panel, blurred and dimmed
+            full?.let { f ->
+                Image(f.asImageBitmap(), null, Modifier.fillMaxSize()
+                    .then(if (android.os.Build.VERSION.SDK_INT >= 31) Modifier.blur(28.dp) else Modifier)
+                    .graphicsLayer { alpha = 0.45f; val z = 1.1f + 0.05f * pan; scaleX = z; scaleY = z },
+                    contentScale = ContentScale.Crop)
+            }
+            // in front: the whole title screen, crisp, breathing slightly
+            Image(b.asImageBitmap(), g.title, Modifier.fillMaxHeight().aspectRatio(b.width.toFloat() / b.height)
+                .align(Alignment.CenterStart).graphicsLayer {
+                    val z = 1f + 0.025f * pan
+                    scaleX = z; scaleY = z
+                }.border(2.dp, Color.Black), contentScale = ContentScale.Fit, filterQuality = FilterQuality.None)
         } else {
             Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0xFF0E0E18), Color.Black))), contentAlignment = Alignment.Center) {
                 EclipseMark(Modifier.size(96.dp))
@@ -446,7 +462,7 @@ private fun Stage(vm: LibraryViewModel, g: Game, accent: Color, modifier: Modifi
             while (yy < size.height) { drawRect(Color.Black.copy(alpha = 0.10f), Offset(0f, yy), Size(size.width, 1.dp.toPx())); yy += gap }
             drawRect(Brush.verticalGradient(0f to Color.Transparent, 0.6f to Color.Transparent, 1f to Color.Black.copy(alpha = 0.6f)))
         }
-        LastPlayedCard(vm, g, accent, Modifier.align(Alignment.TopEnd).padding(10.dp))
+        LastPlayedCard(vm, g, accent, Modifier.align(Alignment.CenterEnd).padding(14.dp))
     }
 }
 
@@ -465,11 +481,11 @@ private fun LastPlayedCard(vm: LibraryViewModel, g: Game, accent: Color, modifie
             }.getOrDefault(0)
         }
     }
-    Column(modifier.width(220.dp).pixelPanel(accent, fill = Color(0xD90B0B12)).padding(horizontal = 12.dp, vertical = 10.dp)) {
-        Text(if (g.lastPlayed > 0) "LAST PLAYED" else "NEW GAME", style = capsText(9, accent))
-        Spacer(Modifier.height(4.dp))
-        Text(if (g.lastPlayed > 0) ago(g.lastPlayed) else "Not started yet", style = pixelText(16, Dark.Ink))
+    Column(modifier.width(230.dp).pixelPanel(accent, fill = Color(0xF20B0B12)).padding(horizontal = 16.dp, vertical = 14.dp)) {
+        Text(if (g.lastPlayed > 0) "LAST PLAYED" else "NEW GAME", style = capsText(11, accent))
         Spacer(Modifier.height(6.dp))
+        Text(if (g.lastPlayed > 0) ago(g.lastPlayed) else "Not started yet", style = pixelText(19, Dark.Ink))
+        Spacer(Modifier.height(10.dp))
         StatLine("TIME", formatPlaytime(g.playTimeSec))
         StatLine("RUNS", g.launches.toString())
         if (saves > 0) StatLine("SAVE", ago(newest))
@@ -479,9 +495,9 @@ private fun LastPlayedCard(vm: LibraryViewModel, g: Game, accent: Color, modifie
 
 @Composable
 private fun StatLine(k: String, v: String) {
-    Row(Modifier.fillMaxWidth().padding(vertical = 1.dp)) {
-        Text(k, style = capsText(9, Dark.Faint), modifier = Modifier.width(58.dp))
-        Text(v, style = capsText(9, Dark.Ink), maxLines = 1, overflow = TextOverflow.Ellipsis)
+    Row(Modifier.fillMaxWidth().padding(vertical = 3.dp)) {
+        Text(k, style = capsText(11, Dark.Mist), modifier = Modifier.width(72.dp))
+        Text(v, style = capsText(11, Dark.Ink), maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
@@ -501,21 +517,22 @@ private fun ago(t: Long): String {
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun Shelf(games: List<Game>, index: Int, accent: Color, state: androidx.compose.foundation.lazy.LazyListState,
-                  modifier: Modifier, onSelect: (Int) -> Unit, onPlay: (Int) -> Unit) {
+                  modifier: Modifier, onSelect: (Int) -> Unit, onPlay: (Int) -> Unit, onAdd: () -> Unit) {
     val most = games.maxOfOrNull { it.playTimeSec }?.coerceAtLeast(1) ?: 1
-    Column(modifier.pixelPanel(accent).padding(horizontal = 10.dp, vertical = 8.dp)) {
+    Column(modifier.pixelPanel(accent).padding(horizontal = 14.dp, vertical = 12.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("LIBRARY", style = capsText(10, accent))
+            Text("LIBRARY", style = capsText(12, accent))
             Spacer(Modifier.width(8.dp))
-            Text("${index + 1}/${games.size}", style = capsText(9, Dark.Faint))
+            Text("${index + 1}/${games.size}", style = capsText(11, Dark.Mist))
         }
-        Spacer(Modifier.height(6.dp))
-        LazyRow(state = state, horizontalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(end = 8.dp),
+        Spacer(Modifier.height(10.dp))
+        LazyRow(state = state, horizontalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(end = 8.dp),
             modifier = Modifier.fillMaxSize()) {
             itemsIndexed(games, key = { _, g -> g.id }) { i, g ->
                 Cartridge(g, i == index, accent, g.playTimeSec.toFloat() / most,
                     onClick = { if (i == index) onPlay(i) else onSelect(i) }, onLong = { onSelect(i) })
             }
+            item(key = "add") { AddCartridge(accent, onAdd) }
         }
     }
 }
@@ -529,24 +546,39 @@ private fun Cartridge(g: Game, selected: Boolean, accent: Color, xp: Float, onCl
     val lift by animateFloatAsState(if (on) 1f else 0f, spring(dampingRatio = 0.5f, stiffness = 400f), label = "lift")
     var bmp by remember(g.coverPath) { mutableStateOf<Bitmap?>(null) }
     LaunchedEffect(g.coverPath) { bmp = g.coverPath?.let { CoverCache.load(it, 320) } }
-    Column(Modifier.width(92.dp).fillMaxHeight().graphicsLayer { translationY = -lift * 3.dp.toPx() }
+    Column(Modifier.width(118.dp).fillMaxHeight().graphicsLayer { translationY = -lift * 3.dp.toPx() }
         .clip(SmallCut).background(if (on) accent.copy(alpha = 0.16f) else Color(0xFF13131C))
         .border(2.dp, if (focused) Color.White else if (selected) accent else Color(0xFF2A2A38), SmallCut)
         .combinedClickable(interactionSource = src, indication = null, onClick = onClick, onLongClick = onLong)
-        .padding(4.dp)) {
+        .padding(5.dp)) {
         Box(Modifier.fillMaxWidth().weight(1f).clip(CutCornerShape(2.dp)).background(Color.Black)) {
             bmp?.let { Image(it.asImageBitmap(), g.title, Modifier.fillMaxSize(), contentScale = ContentScale.Crop, filterQuality = FilterQuality.None) }
                 ?: EclipseMark(Modifier.size(28.dp).align(Alignment.Center), accent.copy(alpha = 0.5f), glow = false)
             if (!on) Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.35f)))
             if (g.favorite) Icon(Icons.Default.Star, null, Modifier.align(Alignment.TopEnd).padding(2.dp).size(10.dp), tint = Color(0xFFFFD45C))
         }
-        Spacer(Modifier.height(3.dp))
-        Text(g.title, style = capsText(8, if (on) Dark.Ink else Dark.Mist), maxLines = 1, overflow = TextOverflow.Ellipsis)
-        Spacer(Modifier.height(2.dp))
+        Spacer(Modifier.height(5.dp))
+        Text(g.title, style = capsText(10, if (on) Dark.Ink else Dark.Mist), maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Spacer(Modifier.height(4.dp))
         // play time as an XP bar
-        Box(Modifier.fillMaxWidth().height(4.dp).background(Color(0xFF26263A))) {
+        Box(Modifier.fillMaxWidth().height(5.dp).background(Color(0xFF26263A))) {
             Box(Modifier.fillMaxHeight().fillMaxWidth(xp.coerceIn(0.04f, 1f)).background(if (on) accent else accent.copy(alpha = 0.5f)))
         }
+    }
+}
+
+/** The empty slot at the end of the row: add a game. */
+@Composable
+private fun AddCartridge(accent: Color, onClick: () -> Unit) {
+    val src = remember { MutableInteractionSource() }
+    val focused by src.collectIsFocusedAsState()
+    Column(Modifier.width(84.dp).fillMaxHeight().clip(SmallCut)
+        .border(2.dp, if (focused) Color.White else Color(0xFF2A2A38), SmallCut)
+        .clickable(interactionSource = src, indication = null, onClick = onClick),
+        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+        Icon(Icons.Outlined.Add, "Add game", Modifier.size(28.dp), tint = if (focused) accent else Dark.Mist)
+        Spacer(Modifier.height(6.dp))
+        Text("ADD", style = capsText(10, if (focused) Dark.Ink else Dark.Mist))
     }
 }
 
@@ -566,15 +598,15 @@ private fun Dialogue(vm: LibraryViewModel, g: Game, accent: Color, modifier: Mod
     }
     val t = rememberInfiniteTransition(label = "dlg")
     val blink by t.animateFloat(0f, 1f, infiniteRepeatable(tween(900, easing = LinearEasing), RepeatMode.Restart), label = "blink")
-    Box(modifier.pixelPanel(accent).clickable { if (shown < text.length) shown = text.length else line++ }.padding(12.dp)) {
+    Box(modifier.pixelPanel(accent).clickable { if (shown < text.length) shown = text.length else line++ }.padding(horizontal = 18.dp, vertical = 14.dp)) {
         Column {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.size(6.dp).background(accent))
                 Spacer(Modifier.width(6.dp))
-                Text("YAMI", style = capsText(10, accent))
+                Text("YAMI", style = capsText(12, accent))
             }
-            Spacer(Modifier.height(6.dp))
-            Text(text.take(shown), style = pixelText(15, Dark.Ink), maxLines = 3, overflow = TextOverflow.Ellipsis)
+            Spacer(Modifier.height(10.dp))
+            Text(text.take(shown), style = pixelText(17, Dark.Ink).copy(lineHeight = 24.sp), maxLines = 3, overflow = TextOverflow.Ellipsis)
         }
         if (shown >= text.length && blink < 0.6f)
             Text("▼", style = pixelText(12, accent), modifier = Modifier.align(Alignment.BottomEnd))
@@ -591,20 +623,3 @@ private fun linesFor(g: Game): List<String> {
     out += "Something wrong in a game? Use Report a problem in the in-game menu."
     return out
 }
-
-// ================================================================ status bar
-@Composable
-private fun StatusBar(g: Game, count: Int, accent: Color, modifier: Modifier) {
-    val t = rememberInfiniteTransition(label = "status")
-    val pulse by t.animateFloat(0.4f, 1f, infiniteRepeatable(tween(1100), RepeatMode.Reverse), label = "pulse")
-    Row(modifier.fillMaxWidth().height(28.dp).pixelPanel(accent).padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(g.path, style = capsText(8, Dark.Faint), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-        Spacer(Modifier.width(12.dp))
-        Text("$count GAMES", style = capsText(9, Dark.Mist))
-        Spacer(Modifier.width(14.dp))
-        Box(Modifier.size(7.dp).graphicsLayer { alpha = pulse }.background(Color(0xFF4CE07A)))
-        Spacer(Modifier.width(6.dp))
-        Text("READY", style = capsText(9, Color(0xFF4CE07A)))
-    }
-}
-
