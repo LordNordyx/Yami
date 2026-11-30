@@ -60,6 +60,58 @@ class MainActivity : ComponentActivity() {
             event.metaState, event.deviceId, event.scanCode, event.flags, event.source))
     }
 
+    // ---- left stick -> d-pad, with a steady repeat while it is held
+    private val stickHandler = android.os.Handler(android.os.Looper.getMainLooper())
+    private var stickDir = 0
+    private val stickRepeat = object : Runnable {
+        override fun run() {
+            if (stickDir == 0) return
+            sendDpad(stickDir)
+            stickHandler.postDelayed(this, 120)
+        }
+    }
+
+    private fun sendDpad(code: Int) {
+        val t = android.os.SystemClock.uptimeMillis()
+        dispatchKeyEvent(KeyEvent(t, t, KeyEvent.ACTION_DOWN, code, 0))
+        dispatchKeyEvent(KeyEvent(t, t, KeyEvent.ACTION_UP, code, 0))
+    }
+
+    /**
+     * The stick moves the selection like the d-pad: one step when pushed,
+     * then repeating while held. (The d-pad's hat events are left to
+     * Android, which turns them into d-pad keys itself.)
+     */
+    override fun dispatchGenericMotionEvent(ev: android.view.MotionEvent): Boolean {
+        if (ev.isFromSource(android.view.InputDevice.SOURCE_JOYSTICK) && ev.action == android.view.MotionEvent.ACTION_MOVE) {
+            val hx = ev.getAxisValue(android.view.MotionEvent.AXIS_HAT_X)
+            val hy = ev.getAxisValue(android.view.MotionEvent.AXIS_HAT_Y)
+            if (kotlin.math.abs(hx) > 0.5f || kotlin.math.abs(hy) > 0.5f) return super.dispatchGenericMotionEvent(ev)
+            val x = ev.getAxisValue(android.view.MotionEvent.AXIS_X)
+            val y = ev.getAxisValue(android.view.MotionEvent.AXIS_Y)
+            val ax = kotlin.math.abs(x); val ay = kotlin.math.abs(y)
+            val dir = when {
+                ax >= ay && ax > 0.55f -> if (x > 0) KeyEvent.KEYCODE_DPAD_RIGHT else KeyEvent.KEYCODE_DPAD_LEFT
+                ay > 0.55f -> if (y > 0) KeyEvent.KEYCODE_DPAD_DOWN else KeyEvent.KEYCODE_DPAD_UP
+                ax < 0.35f && ay < 0.35f -> 0
+                else -> stickDir   // in between: keep what it was (no flicker)
+            }
+            if (dir != stickDir) {
+                stickDir = dir
+                stickHandler.removeCallbacks(stickRepeat)
+                if (dir != 0) { sendDpad(dir); stickHandler.postDelayed(stickRepeat, 380) }
+            }
+            return true
+        }
+        return super.dispatchGenericMotionEvent(ev)
+    }
+
+    override fun onPause() {
+        super.onPause()
+        stickDir = 0
+        stickHandler.removeCallbacks(stickRepeat)
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         handleRelaunch(intent)

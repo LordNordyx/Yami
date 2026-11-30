@@ -14,6 +14,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.offset
@@ -305,7 +306,11 @@ private fun GameHero(vm: LibraryViewModel, g: com.lordnordyx.yami.data.Game, bac
                 }
                 Spacer(Modifier.height(16.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                    PrimaryButton(if (g.lastPlayed > 0) "Continue" else "Play", onPlay, Modifier.weight(1f), icon = Icons.Default.PlayArrow, height = 58.dp)
+                    val playFocus = remember { androidx.compose.ui.focus.FocusRequester() }
+                    androidx.compose.runtime.LaunchedEffect(Unit) { kotlinx.coroutines.delay(250); runCatching { playFocus.requestFocus() } }
+                    PrimaryButton(if (g.lastPlayed > 0) "Continue" else "Play", onPlay,
+                        Modifier.weight(1f).focusRequester(playFocus),
+                        icon = Icons.Default.PlayArrow, height = 58.dp)
                     GhostButton(if (g.optimize == null) "Optimize" else "Re-optimize", onOptimize, icon = Icons.Outlined.AutoFixHigh, height = 58.dp)
                 }
             }
