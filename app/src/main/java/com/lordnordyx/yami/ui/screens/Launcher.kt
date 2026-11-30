@@ -191,12 +191,13 @@ fun Launcher(
         },
     ) {
         val wide = maxWidth > maxHeight * 1.1f
+        val railW = (maxWidth * 0.27f).coerceIn(230.dp, 360.dp)
         Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(horizontal = 12.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)) {
             TitleBar(accent, Modifier.enter(0, dy = -20f))
             if (wide) {
                 Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Column(Modifier.width((maxWidth * 0.27f).coerceIn(230.dp, 360.dp)).fillMaxHeight().enter(1, dx = -40f)
+                    Column(Modifier.width(railW).fillMaxHeight().enter(1, dx = -40f)
                         .pixelPanel(accent).padding(14.dp)) {
                         GameLogo(game, accent)
                         Spacer(Modifier.height(14.dp))
