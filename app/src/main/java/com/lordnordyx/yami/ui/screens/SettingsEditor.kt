@@ -97,6 +97,7 @@ fun ColumnScope.SettingsCategoryContent(vm: LibraryViewModel, cat: SettingsCateg
             Section("Screen") {
                 ChoiceRow("Widescreen", s.widescreen, WidescreenMode.entries, { it.label }, s.widescreen.blurb, describe = { it.blurb }) { v -> onChange { it.copy(widescreen = v) } }
                 if (s.widescreen == WidescreenMode.AUTO || s.widescreen == WidescreenMode.PANORAMIC) {
+                    SwitchRow("Wide menus", s.wideUi, "Menus, battles and screens spread out to the edges of the wide screen instead of a 4:3 box in the middle. Also in the in-game menu") { v -> onChange { it.copy(wideUi = v) } }
                     ChoiceRow("Menu sides", s.menuSides, MenuSides.entries, { it.label }, describe = { it.blurb }) { v -> onChange { it.copy(menuSides = v) } }
                 }
             }

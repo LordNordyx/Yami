@@ -33,6 +33,7 @@ enum class MenuSides(val label: String, val blurb: String) {
     ART("Blurred art", "The menu's own picture, blurred and dimmed, fills the sides"),
     DIM("Dimmed", "The same, much darker"),
     BLACK("Pure black", "AMOLED black: the sides are simply off"),
+    PANELS("Side panels", "Glass panels with your party and the time (when wide menus are off)"),
 }
 
 @Serializable
@@ -117,6 +118,8 @@ data class GameSettings(
     val instantText: Boolean = true,
     /** Small map of the current area in the top-right corner. */
     val minimap: Boolean = false,
+    /** 16:9 menus: the game's menus and battles spread out to the screen edges (panoramic widescreen). */
+    val wideUi: Boolean = true,
     /** What fills the sides of 4:3 menus in panoramic mode. */
     val menuSides: MenuSides = MenuSides.ART,
     /** Shiny odds for new Pokémon: 0 = the game's own, else 1 in N (512, 256, 128). */

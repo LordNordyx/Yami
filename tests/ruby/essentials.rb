@@ -244,7 +244,7 @@ if mode == "panoramic"
   hud.dispose
   bagvp, bagbg = pbOpenTestBag
   Graphics.update
-  check "full-screen scene over the map: ambient side fill on", Graphics.ambient == [106, 640, 45]
+  check "full-screen scene over the map: ambient side fill on", Graphics.ambient&.first(3) == [106, 640, 45]
   bw2 = pbCreateMessageWindow
   check "textbox inside a full-screen scene stays in its layout (640 px, centred)",
         bw2.width == 640 && bw2.sprites[0].viewport.nil? && bw2.sprites[0].native_pos[0] == 0
@@ -257,7 +257,7 @@ if mode == "panoramic"
   check "overlay menu (no full background): sides keep showing the map", Graphics.ambient.nil?
   ov.dispose
   sm.vp.dispose; sm.pictures.dispose; Graphics.update # the map scene closes
-  check "no map on screen (title, load): ambient on", Graphics.ambient == [106, 640, 45]
+  check "no map on screen (title, load): ambient on", Graphics.ambient&.first(3) == [106, 640, 45]
 else
   check "no clip / ambient outside panoramic", Graphics.ui_clip.nil? && Graphics.ambient.nil?
 end

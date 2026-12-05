@@ -203,7 +203,7 @@ ls = PokemonLoad_Scene.new; ls.pbStartScene
 want = pano ? [0, 0, 512, 384] : [0, 0, ui_w, 384]
 check "load screen viewport #{want.inspect} (bg 512x384 fills it, no repeats)", ls.viewport.native_rect == want
 Graphics.update
-check "no map on screen: ambient side fill", pano ? Graphics.ambient == [86, 512, 45] : Graphics.ambient.nil?
+check "no map on screen: ambient side fill", pano ? Graphics.ambient&.first(3) == [86, 512, 45] : Graphics.ambient.nil?
 
 # --- pause menu over the map ---
 eval("class Scene_Map; end", TOPLEVEL_BINDING, "053:Scene_Map")

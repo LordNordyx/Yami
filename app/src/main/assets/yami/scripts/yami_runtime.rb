@@ -1749,7 +1749,7 @@ if Yami::Wide.on?
   module Yami::Wide::Layers
     # Sides of 4:3 menus on a wide screen: the menu's own art blurred, dimmed
     # further, or pure black (AMOLED). Setting "menu_sides".
-    AMBIENT_DIM = { "art" => 45, "dim" => 80, "black" => 100 }.fetch(Yami.cfg("menu_sides", "art"), 45)
+    AMBIENT_DIM = { "art" => 45, "dim" => 80, "black" => 100, "panels" => 55 }.fetch(Yami.cfg("menu_sides", "art"), 45)
     @map_vps = []
     @ui_full = []   # [viewport, [children]]
     @state = nil
@@ -1758,6 +1758,7 @@ if Yami::Wide.on?
       def engine?; Graphics.respond_to?(:yami_ui_clip); end
 
       def unclip(o)
+        o.instance_variable_set(:@yami_unclip, true)
         o.yami_unclipped = true if o.respond_to?(:yami_unclipped=)
       rescue StandardError
       end
@@ -1767,7 +1768,11 @@ if Yami::Wide.on?
         when :map
           unclip(vp)
           @map_vps << vp unless @map_vps.any? { |v| v.equal?(vp) }
+        when :ui
+          vp.instance_variable_set(:@yami_full, false)
+          Yami::Wide::Spread.track_vp(vp)
         when :ui_full
+          vp.instance_variable_set(:@yami_full, true)
           Yami::Wide::Curtains.track(vp)
           @ui_full << [vp, {}.compare_by_identity] unless @ui_full.any? { |v, _| v.equal?(vp) }
         end
@@ -1826,12 +1831,13 @@ if Yami::Wide.on?
         m = Yami::Wide.margin
         bw, bh = Yami::Wide.base || [Graphics.yami_width, Graphics.yami_height]
         clip = pano && m > 0 ? [m, 0, bw, bh] : nil
-        amb = clip && !@map_shown_cached ? [m, bw, AMBIENT_DIM] : nil
+        amb = clip && !@map_shown_cached ? [m, bw, AMBIENT_DIM, Yami::Wide::Spread.active? ? true : false] : nil
         state = [clip, amb]
         return if state == @state
         @state = state
         clip ? Graphics.yami_ui_clip(*clip) : Graphics.yami_ui_clip_off
-        amb ? Graphics.yami_ambient(*amb) : Graphics.yami_ambient_off
+        # (the 4th argument only when needed: engines before it take three)
+        amb ? (amb[3] ? Graphics.yami_ambient(*amb) : Graphics.yami_ambient(*amb[0, 3])) : Graphics.yami_ambient_off
       rescue StandardError => e
         Yami.log("layers: #{e.class}: #{e.message}")
         @state = :error
@@ -1898,6 +1904,7 @@ if Yami::Wide.on?
           elsif Yami::Wide.dialog_caller?
             ssetvp.bind(self).call(Yami::Wide.dialog_viewport) # wide textbox over the map
           end
+          Yami::Wide::Spread.track(self) unless Yami::Wide.map_caller?
         end
       end
       Sprite.send(:define_method, :viewport=) do |v|
@@ -1939,6 +1946,292 @@ if Yami::Wide.on?
       Graphics.define_singleton_method(:snap_to_bitmap) { |*a| Yami.snap_ui(yami_native_snap(*a)) }
     end
   end
+
+  # --- 16:9 menus: the game's UI spread across the wide screen ---------------
+  # Menus, battles and screens were laid out by hand for 4:3. Rather than
+  # stretch them, each part is moved sideways (the engine draws it shifted;
+  # the game never sees its coordinates change): things on the left half go
+  # towards the left edge, things on the right half towards the right edge,
+  # the middle stays put, and anything wider than most of the screen
+  # (backgrounds, full-width text boxes) stays centred. The shift grows
+  # smoothly from the middle outwards, so a part sliding across the screen
+  # never jumps, and parts sitting inside a panel move with that panel, so
+  # composite pieces (a window's frame and its text, a databox and its HP
+  # bar) stay together. Essentials' windows (made of several sprites) move
+  # as one. Live switch: in-game menu "Wide menus".
+  module Yami::Wide::Spread
+    PANEL_SHARE = 0.75 # a part this much inside a panel moves with it
+    @objs = []
+    @vps = []
+    @shifted = {}.compare_by_identity
+    @any = false
+
+    class << self
+      def engine?
+        @engine = Sprite.method_defined?(:yami_shift=) if @engine.nil?
+        @engine
+      end
+
+      def active?
+        @active
+      end
+
+      def compute_active
+        @active = engine? && Yami::Wide.panoramic? && Yami::Features.on?("wide_ui") && Yami::Wide.margin > 0
+      end
+
+      def track(o); @objs << o if @objs.size < 6000; end
+      def track_vp(v); @vps << v unless @vps.any? { |x| x.equal?(v) }; end
+      def alive?(o); !(o.disposed? rescue true); end
+
+      # where a part is on the game's screen: [x, y, w, h], or nil when it is
+      # not drawn or moves with something else (a smaller viewport)
+      def rect_of(o)
+        return nil if o.instance_variable_get(:@yami_unclip) || !(o.visible rescue false)
+        vx = 0
+        vp = (o.viewport rescue nil)
+        if vp
+          return nil if vp.instance_variable_get(:@yami_unclip) || !(vp.visible rescue true)
+          return nil unless vp.instance_variable_get(:@yami_full) # inside a smaller viewport: moves with it
+          vx = vp.rect.x - vp.ox
+        end
+        if o.is_a?(Window)
+          w = o.width.to_i; h = o.height.to_i
+          return nil if w <= 0 || h <= 0
+          [vx + o.x, o.y, w, h]
+        else
+          b = o.bitmap
+          return nil if b.nil? || b.disposed? || o.opacity.to_i == 0
+          sr = o.src_rect
+          zx = o.zoom_x.to_f.abs; zy = o.zoom_y.to_f.abs
+          w = sr.width * zx; h = sr.height * zy
+          return nil if w <= 0 || h <= 0
+          [vx + o.x - o.ox * zx, o.y - o.oy * zy, w, h]
+        end
+      rescue StandardError
+        nil
+      end
+
+      # the shift for a part centred at cx: none in the middle, the full
+      # margin from a quarter of the way in, smooth in between
+      def curve(cx, bw, m)
+        t = ((cx - bw / 2.0) / (bw * 0.25)).clamp(-1.0, 1.0)
+        (t * m).round
+      end
+
+      def set(o, v)
+        return if (@shifted[o] || 0) == v
+        o.yami_shift = v
+        @shifted[o] = v
+        @any = true if v != 0
+      rescue StandardError
+        @shifted[o] = v
+      end
+
+      def reset_all
+        @shifted.each_key { |o| (o.yami_shift = 0) rescue nil if alive?(o) }
+        @shifted.clear
+        @any = false
+      end
+
+      def sync
+        was = @active
+        compute_active
+        unless @active
+          reset_all if @any || was
+          return
+        end
+        m = Yami::Wide.margin
+        bw, bh = Yami::Wide.base
+        @objs.reject! { |o| !alive?(o) }
+        @vps.reject! { |v| !alive?(v) }
+        @shifted.delete_if { |o, _| !alive?(o) }
+        parts = []
+        grouped = {}.compare_by_identity
+        # Essentials' windows: one part made of all their sprites
+        @objs.each do |o|
+          next unless o.is_a?(Window)
+          sp = o.instance_variable_get(:@sprites)
+          next unless sp.is_a?(Hash)
+          members = sp.values.compact
+          members.each { |x| grouped[x] = true }
+          grouped[o] = true
+          next unless (o.visible rescue false)
+          vx = 0
+          vp = (o.viewport rescue nil)
+          if vp
+            next if vp.instance_variable_get(:@yami_unclip) || !vp.instance_variable_get(:@yami_full)
+            vx = vp.rect.x - vp.ox
+          end
+          w = o.width.to_i; h = o.height.to_i
+          next if w <= 0 || h <= 0
+          parts << [members + [o], vx + o.x, o.y, w, h, vp, true]
+        rescue StandardError
+          next
+        end
+        # smaller UI viewports (a list, a panel) move as one
+        @vps.each do |v|
+          next if v.instance_variable_get(:@yami_unclip) || v.instance_variable_get(:@yami_full) || !(v.visible rescue false)
+          r = v.rect
+          next if r.width >= bw * 0.95
+          parts << [[v], r.x, r.y, r.width, r.height, nil, false]
+        end
+        @objs.each do |o|
+          next if grouped[o]
+          r = rect_of(o)
+          parts << [[o], *r, (o.viewport rescue nil), o.is_a?(Window)] if r
+        end
+        # biggest first: a part's panel is the smallest bigger part around it
+        parts.sort_by! { |p| -(p[3] * p[4]) }
+        shifts = Array.new(parts.size)
+        parts.each_with_index do |p, i|
+          _, x, y, w, h = p
+          s = nil
+          j = i - 1
+          while j >= 0
+            q = parts[j]
+            # a panel: in the same viewport, bigger, and not a full-screen
+            # background (a wide bar counts, unless it is a text box window)
+            if q[5].equal?(p[5]) && q[3] * q[4] > w * h &&
+               (q[3] < bw * 0.7 || (q[4] < bh * 0.5 && !q[6]))
+              ix = [x + w, q[1] + q[3]].min - [x, q[1]].max
+              iy = [y + h, q[2] + q[4]].min - [y, q[2]].max
+              if ix > 0 && iy > 0 && ix * iy >= PANEL_SHARE * w * h
+                s = shifts[j]
+                break
+              end
+            end
+            j -= 1
+          end
+          s ||= w >= bw * 0.7 ? 0 : curve(x + w / 2.0, bw, m)
+          shifts[i] = s
+          p[0].each { |o| set(o, s) }
+        end
+      rescue StandardError => e
+        Yami.log_once("spread", "wide menus: #{e.class}: #{e.message} at #{e.backtrace&.first}")
+      end
+    end
+  end
+
+  # Windows (the engine's and Essentials' own, which are made of sprites)
+  # are registered as they are made; subclasses inherit this.
+  if %w[panoramic auto].include?(Yami::Wide.mode) && !Window.instance_variable_get(:@yami_tracked)
+    Window.instance_variable_set(:@yami_tracked, true)
+    Window.singleton_class.prepend(Module.new do
+      def new(*a, &b)
+        o = super
+        Yami::Wide::Spread.track(o) if Yami::Wide.panoramic? && !Yami::Wide.map_caller?
+        o
+      end
+    end)
+  end
+
+  # --- 4:3 menus: side panels ---------------------------------------------------
+  # With wide menus off, a full-screen menu or battle leaves the sides to the
+  # blurred art. "Menu sides: Side panels" puts two glass panels there: the
+  # party on the left (Pokémon games), time and play time on the right.
+  module Yami::Wide::Wings
+    @vps = nil
+    @tick = 0
+    class << self
+      def wanted?
+        Yami::Wide.panoramic? && !Yami::Wide::Spread.active? && Yami::Wide.margin >= 70 &&
+          !Yami::Wide::Layers.map_shown_cached? && $scene && !$scene.class.name.to_s.include?("Scene_Map") &&
+          Yami.cfg("menu_sides", "art") == "panels"
+      end
+
+      def party
+        t = (defined?($player) && $player) || (defined?($Trainer) && $Trainer)
+        p = t && t.respond_to?(:party) ? t.party : nil
+        p.is_a?(Array) ? p.compact.first(6) : []
+      rescue StandardError
+        []
+      end
+
+      def build
+        m = Yami::Wide.margin
+        h = Graphics.yami_height
+        @vps = [0, Graphics.yami_width - m].map do |x|
+          v = Viewport.allocate
+          v.send(:yami_vp_init, x, 0, m, h)
+          Yami::Wide::Layers.unclip(v)
+          v.z = 99_000
+          sp = Sprite.new(v)
+          sp.bitmap = Bitmap.new(m, h)
+          [v, sp]
+        end
+      end
+
+      def text(b, x, y, w, str, size, color, align = 0)
+        b.font.size = size
+        b.font.color = color
+        b.draw_text(x, y, w, size + 6, str, align)
+      end
+
+      def panel(b, x, y, w, h)
+        b.fill_rect(x, y, w, h, Color.new(255, 255, 255, 28))
+        b.fill_rect(x, y, w, 1, Color.new(255, 255, 255, 70))
+      end
+
+      def draw
+        m = Yami::Wide.margin
+        h = Graphics.yami_height
+        ink = Color.new(240, 242, 250)
+        mist = Color.new(156, 166, 194)
+        # left: the party
+        b = @vps[0][1].bitmap
+        b.clear
+        list = party
+        unless list.empty?
+          pad = 8
+          row = [(h - 2 * pad) / 6, 44].min
+          list.each_with_index do |pk, i|
+            y = pad + i * row
+            panel(b, pad, y, m - 2 * pad, row - 6)
+            name = (pk.name rescue "?").to_s
+            lv = (pk.level rescue nil)
+            text(b, pad + 6, y + 2, m - 2 * pad - 12, name, 13, ink)
+            text(b, pad + 6, y + 2, m - 2 * pad - 12, lv ? "Lv.#{lv}" : "", 11, mist, 2)
+            hp = (pk.hp rescue nil); tot = (pk.totalhp rescue nil)
+            if hp && tot && tot > 0
+              bw = m - 2 * pad - 12
+              b.fill_rect(pad + 6, y + row - 14, bw, 4, Color.new(255, 255, 255, 40))
+              f = (hp.to_f / tot).clamp(0, 1)
+              col = f > 0.5 ? Color.new(80, 220, 140) : (f > 0.2 ? Color.new(240, 200, 60) : Color.new(240, 80, 90))
+              b.fill_rect(pad + 6, y + row - 14, (bw * f).round, 4, col)
+            end
+          end
+        end
+        # right: time and play time
+        b = @vps[1][1].bitmap
+        b.clear
+        panel(b, 8, 8, m - 16, 64)
+        text(b, 8, 14, m - 16, Time.now.strftime("%H:%M"), 22, ink, 1)
+        secs = Graphics.frame_count.to_i / [Graphics.frame_rate.to_i, 1].max
+        text(b, 8, 44, m - 16, format("Played %d:%02d", secs / 3600, secs / 60 % 60), 11, mist, 1)
+      rescue StandardError => e
+        Yami.log_once("wings", "side panels: #{e.class}: #{e.message}")
+      end
+
+      def sync
+        if wanted?
+          build unless @vps
+          @vps.each { |v, _| v.visible = true }
+          @tick -= 1
+          if @tick <= 0
+            @tick = 30
+            draw
+          end
+        elsif @vps
+          @vps.each { |v, _| v.visible = false }
+        end
+      rescue StandardError => e
+        Yami.log_once("wings2", "side panels: #{e.class}: #{e.message}")
+        @vps = nil
+      end
+    end
+  end
+  Yami.on_tick { Yami::Wide::Spread.sync; Yami::Wide::Wings.sync }
 
   # --- after the game's scripts are loaded ------------------------------------
   Yami.once_when(-> { defined?(Game_Player) && defined?(Game_Map) }) do
@@ -2044,6 +2337,7 @@ module Yami
     STATE = {
       "instant_text" => Yami.flag("instant_text"),
       "minimap" => Yami.flag("minimap"),
+      "wide_ui" => Yami.cfg("wide_ui", "true") == "true",
     }
     LOOK_KEYS = %w[look_scaling look_integer look_shader look_intensity].freeze
     @raw = nil

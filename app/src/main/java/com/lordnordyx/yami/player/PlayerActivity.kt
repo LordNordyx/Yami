@@ -63,6 +63,8 @@ class PlayerActivity : SDLActivity(), InputManager.InputDeviceListener {
     // quick-menu switches, passed to the runtime through the control file
     private var instantText = false
     private var minimap = false
+    private var wideUi = true
+    private var wideAvailable = false
     private var look = Look.SHARP
     private var stateSlot = 1
     private var stateSeq = 0
@@ -112,6 +114,9 @@ class PlayerActivity : SDLActivity(), InputManager.InputDeviceListener {
         inputConfig = InputConfig.load(this)
         instantText = settings.instantText
         minimap = settings.minimap
+        wideUi = settings.wideUi
+        wideAvailable = settings.widescreen == com.lordnordyx.yami.data.WidescreenMode.AUTO ||
+            settings.widescreen == com.lordnordyx.yami.data.WidescreenMode.PANORAMIC
         look = Look.of(settings)
         writeControl()
 
@@ -329,6 +334,7 @@ class PlayerActivity : SDLActivity(), InputManager.InputDeviceListener {
         title = game?.title ?: "",
         instantText = instantText,
         minimap = minimap,
+        wideUi = if (wideAvailable) wideUi else null,
         look = look.label,
         slot = stateSlot,
         slotInfo = slotInfo(stateSlot),
@@ -411,6 +417,7 @@ class PlayerActivity : SDLActivity(), InputManager.InputDeviceListener {
             EngineConfig.controlFile(repo.runtimeDir, g.id).writeText(buildString {
                 appendLine("instant_text=$instantText")
                 appendLine("minimap=$minimap")
+                appendLine("wide_ui=$wideUi")
                 appendLine("look_scaling=${settings.scaling.code}")
                 appendLine("look_integer=${settings.fit == ScreenFit.INTEGER}")
                 appendLine("look_shader=${shader?.absolutePath ?: ""}")
@@ -479,6 +486,7 @@ class PlayerActivity : SDLActivity(), InputManager.InputDeviceListener {
             QuickMenuView.Action.QUIT -> quitToLibrary()
             QuickMenuView.Action.INSTANT_TEXT -> { instantText = !instantText; writeControl() }
             QuickMenuView.Action.MINIMAP -> { minimap = !minimap; writeControl() }
+            QuickMenuView.Action.WIDE_UI -> { wideUi = !wideUi; writeControl() }
         }
     }
 

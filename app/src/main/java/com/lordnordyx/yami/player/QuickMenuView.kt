@@ -30,12 +30,13 @@ class QuickMenuView(
 ) : FrameLayout(context) {
 
     enum class Action {
-        RESUME, LOOK_NEXT, LOOK_PREV, STATE_SAVE, STATE_LOAD, SLOT_NEXT, SLOT_PREV, TURBO, INSTANT_TEXT, MINIMAP, TOUCH, EDIT_LAYOUT, RESET_LAYOUT, INFO,
+        RESUME, LOOK_NEXT, LOOK_PREV, STATE_SAVE, STATE_LOAD, SLOT_NEXT, SLOT_PREV, TURBO, INSTANT_TEXT, MINIMAP, WIDE_UI, TOUCH, EDIT_LAYOUT, RESET_LAYOUT, INFO,
         SCREENSHOT, LOG, REPORT, SOFT_RESET, RESTART, QUIT,
     }
 
     data class State(val turbo: Boolean, val touchVisible: Boolean, val info: Boolean, val title: String,
-                     val instantText: Boolean = false, val minimap: Boolean = false, val look: String = "",
+                     val instantText: Boolean = false, val minimap: Boolean = false,
+                     val wideUi: Boolean? = null, val look: String = "",
                      val slot: Int = 1, val slotInfo: String = "empty")
 
     private class Item(val action: Action, val row: View, val label: TextView, val value: TextView?,
@@ -101,6 +102,7 @@ class QuickMenuView(
         add(Action.TURBO, "Speed-up", onOff(s.turbo))
         add(Action.INSTANT_TEXT, "Instant text", onOff(s.instantText))
         add(Action.MINIMAP, "Minimap", onOff(s.minimap))
+        if (s.wideUi != null) add(Action.WIDE_UI, "Wide menus", if (s.wideUi) "16:9" else "4:3")
         add(Action.TOUCH, "Touch controls", if (s.touchVisible) "shown" else "hidden")
         add(Action.EDIT_LAYOUT, "Edit touch layout")
         add(Action.RESET_LAYOUT, "Reset touch layout")

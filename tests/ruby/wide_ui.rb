@@ -1,0 +1,52 @@
+# 16:9 menus: the game's UI parts are moved sideways (drawn shifted by the
+# engine) - a battle laid out for 640x480 on a 852x480 screen.
+require_relative "es_stubs"
+require "tmpdir"
+SCRIPTS = File.expand_path("../../app/src/main/assets/yami/scripts", __dir__)
+$fails = 0
+def check(name, cond); puts "#{cond ? 'PASS' : 'FAIL'} #{name}"; $fails += 1 unless cond; end
+work = Dir.mktmpdir("yami-wui")
+File.write(File.join(work, "y.cfg"), "mode=play\nrgss=1\nwidescreen=panoramic\nratio=#{16.0 / 9}\nsave_dir=#{work}\n")
+ENV["YAMI_CFG"] = File.join(work, "y.cfg")
+Dir.chdir(work)
+%w[yami_runtime.rb yami_ruby18.rb yami_win32.rb].each { |f| load File.join(SCRIPTS, f) }
+class Scene_Battle; def main; end; end
+$scene = Scene_Battle.new
+3.times { Graphics.update }
+check "panoramic UI box", Graphics.ui_clip == [106, 0, 640, 480]
+
+sprite = lambda do |vp, x, y, w, h|
+  sp = Sprite.new(vp); sp.bitmap = Bitmap.new(w, h); sp.src_rect = Rect.new(0, 0, w, h); sp.x = x; sp.y = y; sp.opacity = 255; sp
+end
+bvp = Viewport.new(0, 0, 640, 480)
+bg = sprite.(bvp, 0, 0, 640, 480)
+ally = sprite.(bvp, 96, 250, 128, 128)
+foe = sprite.(bvp, 420, 60, 128, 128)
+mid = sprite.(bvp, 300, 200, 40, 40)
+box = sprite.(bvp, 370, 300, 260, 80)
+hp = sprite.(bvp, 500, 340, 96, 6)
+sw_class = Class.new(Window) { def initialize(vp, parts); super(vp); @sprites = parts; end }
+frame = sprite.(bvp, 400, 380, 16, 16)
+text = sprite.(bvp, 420, 390, 180, 60)
+cmd = sw_class.new(bvp, { "corner" => frame, "contents" => text })
+cmd.x = 400; cmd.y = 380; cmd.width = 240; cmd.height = 100
+msg = Window.new(bvp); msg.x = 0; msg.y = 380; msg.width = 640; msg.height = 100
+list_vp = Viewport.new(40, 40, 200, 300)
+2.times { Graphics.update }
+sh = ->(o) { o.yami_shift || 0 }
+check "full-screen background stays centred", sh.(bg) == 0
+check "full-width text box stays centred", sh.(msg) == 0
+check "left battler to the left edge, right one to the right", sh.(ally) == -106 && sh.(foe) == 106
+check "the middle stays put", sh.(mid).abs < 20
+check "HP bar moves with its databox", sh.(hp) == sh.(box) && sh.(box) > 0
+check "an Essentials window moves as one", sh.(frame) == sh.(text) && sh.(text) == sh.(cmd) && sh.(cmd) > 0
+check "a smaller viewport moves as one", sh.(list_vp) < 0
+check "blurred sides painted behind the UI", Graphics.ambient && Graphics.ambient[3] == true
+# a battler sliding in across the screen never jumps
+xs = (0..20).map { |i| foe.x = 640 - i * 30; Graphics.update; foe.x + sh.(foe) }
+check "a part sliding across moves smoothly", xs.each_cons(2).all? { |a, b| (a - b).abs <= 30 + 30 }
+Yami::Features::STATE["wide_ui"] = false
+2.times { Graphics.update }
+check "wide menus off (live): everything back in place", [bg, ally, foe, box, hp, frame, text, cmd, list_vp].all? { |o| sh.(o) == 0 }
+check "sides painted over the box again (no spread)", Graphics.ambient.nil? || Graphics.ambient[3] != true
+exit($fails.zero? ? 0 : 1)

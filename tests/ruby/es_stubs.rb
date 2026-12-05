@@ -79,7 +79,7 @@ end
 
 class Viewport
   attr_accessor :z, :visible, :color, :tone
-  attr_accessor :yami_unclipped
+  attr_accessor :yami_unclipped, :yami_shift
   def initialize(*a)
     r = a.size == 1 ? a[0] : Rect.new(*a)
     @nrect = Rect.new(r.x, r.y, r.width, r.height)
@@ -97,7 +97,7 @@ end
 
 class Sprite
   attr_accessor :bitmap, :z, :visible, :opacity, :viewport, :src_rect, :angle, :mirror, :color, :tone, :blend_type
-  attr_accessor :yami_unclipped
+  attr_accessor :yami_unclipped, :yami_shift
   def initialize(vp = nil)
     @viewport = vp; @nx = @ny = @nox = @noy = 0; @nzx = @nzy = 1.0; @visible = true; @z = 0
     @src_rect = Rect.new
@@ -114,7 +114,7 @@ class Sprite
 end
 
 class Plane
-  attr_accessor :bitmap, :z, :visible, :opacity, :viewport
+  attr_accessor :bitmap, :z, :visible, :opacity, :viewport, :yami_shift
   def initialize(vp = nil); @viewport = vp; @nox = @noy = 0; @nzx = @nzy = 1.0; end
   def ox; @nox; end; def oy; @noy; end; def zoom_x; @nzx; end; def zoom_y; @nzy; end
   def ox=(v); @nox = v; end; def oy=(v); @noy = v; end
@@ -130,8 +130,8 @@ class Tilemap
 end
 
 class Window
-  attr_accessor :x, :y, :width, :height, :z, :viewport, :visible, :windowskin, :contents
-  def initialize(vp = nil); @viewport = vp; @x = @y = 0; end
+  attr_accessor :x, :y, :width, :height, :z, :viewport, :visible, :windowskin, :contents, :yami_shift
+  def initialize(vp = nil); @viewport = vp; @x = @y = 0; @visible = true; end
   def dispose; end; def disposed?; false; end
 end
 
@@ -155,7 +155,7 @@ module Graphics
     attr_reader :ui_clip, :ambient
     def yami_ui_clip(x, y, w, h); @ui_clip = [x, y, w, h]; end
     def yami_ui_clip_off; @ui_clip = nil; end
-    def yami_ambient(x, w, dim); @ambient = [x, w, dim]; end
+    def yami_ambient(x, w, dim, behind = false); @ambient = [x, w, dim, behind]; end
     def yami_ambient_off; @ambient = nil; end
   end
   self.frame_rate = 40

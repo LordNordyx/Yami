@@ -86,10 +86,10 @@ index 9c479a0..fb9829f 100644
      
      VALUE marsh = rb_const_get(rb_cObject, rb_intern("Marshal"));
 diff --git a/binding/graphics-binding.cpp b/binding/graphics-binding.cpp
-index 894163b..83a6bdc 100644
+index 894163b..5d39973 100644
 --- a/binding/graphics-binding.cpp
 +++ b/binding/graphics-binding.cpp
-@@ -289,6 +289,48 @@ RB_METHOD(graphicsResizeScreen)
+@@ -289,6 +289,51 @@ RB_METHOD(graphicsResizeScreen)
      return Qnil;
  }
  
@@ -114,14 +114,17 @@ index 894163b..83a6bdc 100644
 +    return Qnil;
 +}
 +
-+/* [yami] Graphics.yami_ambient(box_x, box_w, dim_percent) / Graphics.yami_ambient_off */
++/* [yami] Graphics.yami_ambient(box_x, box_w, dim_percent[, behind]) / Graphics.yami_ambient_off
++ * behind: the sides are painted before the UI (from the previous frame), so
++ * UI moved out into the sides (16:9 menus) is drawn over them */
 +RB_METHOD(graphicsYamiAmbient)
 +{
 +    RB_UNUSED_PARAM;
 +    int x, w, dim;
-+    rb_get_args(argc, argv, "iii", &x, &w, &dim RB_ARG_END);
++    bool behind = false;
++    rb_get_args(argc, argv, "iii|b", &x, &w, &dim, &behind RB_ARG_END);
 +    GFX_LOCK;
-+    shState->graphics().setYamiAmbient(true, x, w, dim / 100.0f);
++    shState->graphics().setYamiAmbient(true, x, w, dim / 100.0f, behind);
 +    GFX_UNLOCK;
 +    return Qnil;
 +}
@@ -138,7 +141,7 @@ index 894163b..83a6bdc 100644
  RB_METHOD(graphicsResizeWindow)
  {
      RB_UNUSED_PARAM;
-@@ -413,6 +455,16 @@ _rb_define_module_function(module, prop_name_s, graphics##Get##PropName); \
+@@ -413,6 +458,16 @@ _rb_define_module_function(module, prop_name_s, graphics##Get##PropName); \
  _rb_define_module_function(module, prop_name_s "=", graphics##Set##PropName); \
  }
  
@@ -155,7 +158,7 @@ index 894163b..83a6bdc 100644
  void graphicsBindingInit()
  {
      VALUE module = rb_define_module("Graphics");
-@@ -439,6 +491,11 @@ void graphicsBindingInit()
+@@ -439,6 +494,11 @@ void graphicsBindingInit()
      _rb_define_module_function(module, "fadein", graphicsFadein);
      _rb_define_module_function(module, "snap_to_bitmap", graphicsSnapToBitmap);
      _rb_define_module_function(module, "resize_screen", graphicsResizeScreen);
@@ -194,6 +197,37 @@ index 3e20428..43676b7 100644
      
      VALUE submod = rb_define_module_under(module, "Controller");
      _rb_define_module_function(submod, "connected?", inputControllerConnected);
+diff --git a/binding/sceneelement-binding.h b/binding/sceneelement-binding.h
+index b49abf7..c139ea5 100644
+--- a/binding/sceneelement-binding.h
++++ b/binding/sceneelement-binding.h
+@@ -82,10 +82,26 @@ RB_METHOD_GUARD(sceneElementSetVisible)
+ }
+ RB_METHOD_GUARD_END
+ 
++/* [yami] #yami_shift = px: draw the element this many pixels to the right
++ * (negative: left) of where the game put it, without the game seeing it.
++ * Yami's 16:9 UI uses it to move menu parts towards the screen edges. */
++template<class C>
++RB_METHOD(sceneElementSetYamiShift)
++{
++	RB_UNUSED_PARAM;
++	int v = 0;
++	rb_get_args(argc, argv, "i", &v RB_ARG_END);
++	C *e = getPrivateData<C>(self);
++	if (e)
++		static_cast<SceneElement *>(e)->yamiShiftX = v;
++	return rb_fix_new(v);
++}
++
+ template<class C>
+ void
+ sceneElementBindingInit(VALUE klass)
+ {
++	_rb_define_method(klass, "yami_shift=", sceneElementSetYamiShift<C>);
+ 	_rb_define_method(klass, "z",        sceneElementGetZ<C>);
+ 	_rb_define_method(klass, "z=",       sceneElementSetZ<C>);
+ 	_rb_define_method(klass, "visible",  sceneElementGetVisible<C>);
 diff --git a/binding/sprite-binding.cpp b/binding/sprite-binding.cpp
 index 096464e..b5650e0 100644
 --- a/binding/sprite-binding.cpp
@@ -631,7 +665,7 @@ index f624408..4b8439e 100644
  
  class GLScissorTest : public GLProperty<bool>
 diff --git a/src/display/gl/scene.cpp b/src/display/gl/scene.cpp
-index 21760aa..77e33af 100644
+index 21760aa..3fa9786 100644
 --- a/src/display/gl/scene.cpp
 +++ b/src/display/gl/scene.cpp
 @@ -20,6 +20,7 @@
@@ -642,7 +676,7 @@ index 21760aa..77e33af 100644
  #include "sharedstate.h"
  
  Scene::Scene()
-@@ -96,8 +97,29 @@ void Scene::composite()
+@@ -96,8 +97,41 @@ void Scene::composite()
  	{
  		SceneElement *e = iter->data;
  
@@ -655,8 +689,9 @@ index 21760aa..77e33af 100644
 +		 * centred box of the wider screen. Scissor boxes stay in game
 +		 * coordinates (offset when applied), and everything is clipped to the
 +		 * box, as the screen edge clips it on the original resolution. */
++		const int shift = e->yamiShiftX;
 +		if (yamiClip && !e->yamiUnclipped) {
-+			const IntRect ui = *yamiClip;
++			const IntRect ui(yamiClip->x + shift, yamiClip->y, yamiClip->w, yamiClip->h);
 +			const int oldOffset = glState.scissorBox.getOffsetX();
 +			glState.viewport.pushSet(ui);
 +			glState.scissorBox.setOffsetX(ui.x);
@@ -667,6 +702,17 @@ index 21760aa..77e33af 100644
 +			glState.scissorTest.pop();
 +			glState.scissorBox.setOffsetX(oldOffset);
 +			glState.viewport.pop();
++		} else if (shift != 0) {
++			/* [yami] shifted element (inside a viewport, or with the box
++			 * off): same projection, GL viewport and scissor moved along */
++			IntRect v = glState.viewport.get();
++			v.x += shift;
++			const int oldOffset = glState.scissorBox.getOffsetX();
++			glState.viewport.pushSet(v);
++			glState.scissorBox.setOffsetX(oldOffset + shift);
++			e->draw();
++			glState.scissorBox.setOffsetX(oldOffset);
++			glState.viewport.pop();
 +		} else {
 +			e->draw();
 +		}
@@ -674,7 +720,7 @@ index 21760aa..77e33af 100644
  }
  
 diff --git a/src/display/gl/scene.h b/src/display/gl/scene.h
-index 0353e6a..e9d19a5 100644
+index 0353e6a..8573aad 100644
 --- a/src/display/gl/scene.h
 +++ b/src/display/gl/scene.h
 @@ -61,6 +61,11 @@ public:
@@ -689,12 +735,15 @@ index 0353e6a..e9d19a5 100644
  protected:
  	void insert(SceneElement &element);
  	void insertAfter(SceneElement &element, SceneElement &after);
-@@ -91,6 +96,9 @@ public:
+@@ -91,6 +96,12 @@ public:
  
  	virtual void aboutToAccess() const = 0;
  
 +	/* [yami] exempt from Scene::yamiClip (map layers, full-screen effects) */
 +	bool yamiUnclipped = false;
++	/* [yami] drawn this many pixels further right (16:9 UI layout); the
++	 * element's own coordinates are untouched */
++	int yamiShiftX = 0;
 +
  protected:
  	/* A bit about OpenGL state:
@@ -768,23 +817,29 @@ index 1f9c956..e44959e 100644
  {
  public:
 diff --git a/src/display/graphics.cpp b/src/display/graphics.cpp
-index 3345468..8a9b421 100644
+index 3345468..c0b90be 100644
 --- a/src/display/graphics.cpp
 +++ b/src/display/graphics.cpp
-@@ -542,7 +542,12 @@ public:
+@@ -542,7 +542,18 @@ public:
          
          FBO::clear();
          
++        /* [yami] "behind": sides first, from the last frame's box */
++        if (yamiAmbientOn && ambBehind && ambReady)
++            drawAmbient(w, h, false, true);
++        
 +        yamiClip = yamiClipOn ? &yamiClipRect : nullptr;
          Scene::composite();
 +        yamiClip = nullptr;
 +        
 +        if (yamiAmbientOn)
-+            drawAmbient(w, h);
++            drawAmbient(w, h, true, !ambBehind);
++        else
++            ambReady = false;
          
          if (brightEffect) {
              SimpleColorShader &shader = shState->shaders().simpleColor;
-@@ -554,7 +559,136 @@ public:
+@@ -554,7 +565,153 @@ public:
          }
      }
      
@@ -794,7 +849,10 @@ index 3345468..8a9b421 100644
 +        yamiClipRect = r;
 +    }
 +    
-+    void setYamiAmbient(bool on, int x, int w, float dim) {
++    void setYamiAmbient(bool on, int x, int w, float dim, bool behind = false) {
++        if (!on || x != ambX || w != ambW)
++            ambReady = false;
++        ambBehind = behind;
 +        yamiAmbientOn = on && w > 0;
 +        ambX = x;
 +        ambW = w;
@@ -805,6 +863,8 @@ index 3345468..8a9b421 100644
 +    bool yamiClipOn = false;
 +    IntRect yamiClipRect;
 +    bool yamiAmbientOn = false;
++    bool ambBehind = false;
++    bool ambReady = false;
 +    int ambX = 0, ambW = 0;
 +    float ambDim = 0.5f;
 +    TEXFBO amb[2];
@@ -826,7 +886,7 @@ index 3345468..8a9b421 100644
 +     * box's own picture (cover-scaled, so proportions are kept), instead of
 +     * black bars. The box is downsampled twice with linear filtering (a cheap
 +     * blur), then drawn enlarged, clipped to the sides, and darkened. */
-+    void drawAmbient(int w, int h) {
++    void drawAmbient(int w, int h, bool sample = true, bool paint = true) {
 +        const int ax = ambX, aw = ambW;
 +        if (aw <= 0 || aw >= w || ax < 0 || ax + aw > w || h <= 0)
 +            return;
@@ -842,6 +902,8 @@ index 3345468..8a9b421 100644
 +        
 +        glState.scissorTest.pushSet(false);
 +        glState.blend.pushSet(false);
++        
++        if (sample) {
 +        
 +        /* box -> 1/4 */
 +        FBO::bind(amb[0].fbo);
@@ -867,10 +929,20 @@ index 3345468..8a9b421 100644
 +        quad.setTexPosRect(IntRect(0, 0, w1, h1), IntRect(0, 0, w2, h2));
 +        quad.draw();
 +        glState.viewport.pop();
++        TEX::setSmooth(false);
++        ambReady = true;
++        }
 +        
 +        /* back to the screen: enlarged, cover-scaled, sides only */
 +        pp.startRender();
++        if (!paint || !ambReady) {
++            glState.blend.pop();
++            glState.scissorTest.pop();
++            return;
++        }
++        sh.bind();
 +        sh.applyViewportProj();
++        sh.setTranslation(Vec2i());
 +        sh.setTexSize(Vec2i(w2, h2));
 +        TEX::bind(amb[1].tex);
 +        TEX::setSmooth(true);
@@ -921,7 +993,7 @@ index 3345468..8a9b421 100644
          const IntRect &viewpRect = glState.scissorBox.get();
          const IntRect &screenRect = geometry.rect;
          
-@@ -691,6 +825,63 @@ private:
+@@ -691,6 +848,63 @@ private:
  /* Nanoseconds per second */
  #define NS_PER_S 1000000000
  
@@ -985,7 +1057,7 @@ index 3345468..8a9b421 100644
  struct FPSLimiter {
      uint64_t lastTickCount;
      
-@@ -738,6 +929,9 @@ struct FPSLimiter {
+@@ -738,6 +952,9 @@ struct FPSLimiter {
          
          int64_t tickDelta = SDL_GetPerformanceCounter() - lastTickCount;
          int64_t toDelay = tpf - tickDelta;
@@ -995,7 +1067,7 @@ index 3345468..8a9b421 100644
          
          /* Compensate for the last delta
           * to the ideal timestep */
-@@ -900,6 +1094,9 @@ struct GraphicsPrivate {
+@@ -900,6 +1117,9 @@ struct GraphicsPrivate {
      }
      
      ~GraphicsPrivate() {
@@ -1005,7 +1077,7 @@ index 3345468..8a9b421 100644
          TEXFBO::fini(frozenScene);
          TEXFBO::fini(integerScaleBuffer);
          SDL_DestroyMutex(avgFPSLock);
-@@ -1029,10 +1226,98 @@ struct GraphicsPrivate {
+@@ -1029,10 +1249,98 @@ struct GraphicsPrivate {
          scriptBinding->terminate();
      }
      
@@ -1104,7 +1176,7 @@ index 3345468..8a9b421 100644
          GLMeta::blitBeginScreen(screenSize, scaleIsSpecial);
          GLMeta::blitSource(source, scaleIsSpecial);
  
-@@ -1498,6 +1783,14 @@ int Graphics::displayHeight() const {
+@@ -1498,6 +1806,14 @@ int Graphics::displayHeight() const {
      return dm.h / p->backingScaleFactor;
  }
  
@@ -1112,14 +1184,14 @@ index 3345468..8a9b421 100644
 +    p->screen.setYamiClip(on, IntRect(x, y, w, h));
 +}
 +
-+void Graphics::setYamiAmbient(bool on, int x, int w, float dim) {
-+    p->screen.setYamiAmbient(on, x, w, dim);
++void Graphics::setYamiAmbient(bool on, int x, int w, float dim, bool behind) {
++    p->screen.setYamiAmbient(on, x, w, dim, behind);
 +}
 +
  void Graphics::resizeScreen(int width, int height) {
      p->threadData->rqWindowAdjust.wait();
      p->checkResize(true);
-@@ -1530,7 +1823,22 @@ void Graphics::resizeScreen(int width, int height) {
+@@ -1530,7 +1846,22 @@ void Graphics::resizeScreen(int width, int height) {
      
      glState.scissorBox.set(IntRect(0, 0, p->scRes.x, p->scRes.y));
      
@@ -1142,7 +1214,7 @@ index 3345468..8a9b421 100644
  }
  
  void Graphics::resizeWindow(int width, int height, bool center) {
-@@ -1541,6 +1849,10 @@ void Graphics::resizeWindow(int width, int height, bool center) {
+@@ -1541,6 +1872,10 @@ void Graphics::resizeWindow(int width, int height, bool center) {
          height == p->winSize.y / p->backingScaleFactor)
              return;
  
@@ -1153,7 +1225,7 @@ index 3345468..8a9b421 100644
      shState->eThread().requestWindowResize(width, height);
      
      if (center)
-@@ -1788,3 +2100,8 @@ void Graphics::addDisposable(Disposable *d) { p->dispList.append(d->link); }
+@@ -1788,3 +2123,8 @@ void Graphics::addDisposable(Disposable *d) { p->dispList.append(d->link); }
  void Graphics::remDisposable(Disposable *d) { p->dispList.remove(d->link); }
  
  #undef GRAPHICS_THREAD_LOCK
@@ -1163,7 +1235,7 @@ index 3345468..8a9b421 100644
 +    p->yamiSetPostShader(path, intensity);
 +}
 diff --git a/src/display/graphics.h b/src/display/graphics.h
-index ac5ab55..fcddf11 100644
+index ac5ab55..ac452da 100644
 --- a/src/display/graphics.h
 +++ b/src/display/graphics.h
 @@ -24,6 +24,8 @@
@@ -1181,7 +1253,7 @@ index ac5ab55..fcddf11 100644
  	void resizeScreen(int width, int height);
 +	/* [yami] 16:9 adaptation: UI box clip and ambient side fill */
 +	void setYamiUiClip(bool on, int x, int y, int w, int h);
-+	void setYamiAmbient(bool on, int x, int w, float dim);
++	void setYamiAmbient(bool on, int x, int w, float dim, bool behind = false);
 +    /* [yami] post shader switched while the game runs */
 +    void yamiSetPostShader(const std::string &path, double intensity);
      void resizeWindow(int width, int height, bool center=false);
