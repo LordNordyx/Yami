@@ -1919,7 +1919,10 @@ if Yami::Wide.on?
       psetvp = Plane.instance_method(:viewport=)
       Plane.send(:define_method, :initialize) do |*a, &b|
         pinit.bind(self).call(*a, &b)
-        Yami::Wide::Layers.adopt(self, a[0]) if a[0].is_a?(Viewport) && Yami::Wide.panoramic?
+        if Yami::Wide.panoramic?
+          Yami::Wide::Layers.adopt(self, a[0]) if a[0].is_a?(Viewport)
+          Yami::Wide::Spread.track(self) unless Yami::Wide.map_caller?
+        end
       end
       Plane.send(:define_method, :viewport=) do |v|
         psetvp.bind(self).call(v)
@@ -1987,7 +1990,7 @@ if Yami::Wide.on?
       # where a part is on the game's screen: [x, y, w, h], or nil when it is
       # not drawn or moves with something else (a smaller viewport)
       def rect_of(o)
-        return nil if o.instance_variable_get(:@yami_unclip) || !(o.visible rescue false)
+        return nil if o.instance_variable_get(:@yami_unclip) || o.instance_variable_get(:@yami_ext) || !(o.visible rescue false)
         vx = 0
         vp = (o.viewport rescue nil)
         if vp
@@ -2032,6 +2035,104 @@ if Yami::Wide.on?
         @shifted.each_key { |o| (o.yami_shift = 0) rescue nil if alive?(o) }
         @shifted.clear
         @any = false
+        hide_extensions
+      end
+
+      # ---- backgrounds carried on into the sides ------------------------------
+      # A full-screen background picture (a battle's, a menu's) stays centred;
+      # its own edges, mirrored, continue it into the sides. A mirror image
+      # meets the original exactly at the join, so horizons, grass and sky run
+      # on without a seam. Two companion sprites (or planes) share the
+      # background's bitmap and follow it every frame; the game never sees them.
+      def background?(o, bw, bh)
+        return false if o.instance_variable_get(:@yami_ext) || o.instance_variable_get(:@yami_unclip)
+        return false unless (o.visible rescue false)
+        vp = (o.viewport rescue nil)
+        return false unless vp && vp.instance_variable_get(:@yami_full) && (vp.visible rescue true)
+        b = (o.bitmap rescue nil)
+        return false unless b && !b.disposed? && b.instance_variable_get(:@yami_file)
+        return false if (o.opacity rescue 255).to_i < 100
+        return true if o.is_a?(Plane)
+        return false unless o.is_a?(Sprite)
+        return false if o.mirror || o.zoom_x.to_f <= 0 || (o.angle.to_f != 0 rescue false)
+        # covers the whole width (also a bigger, zoomed or panning one)
+        zx = o.zoom_x.to_f
+        sr = o.src_rect
+        left = o.x - o.ox * zx
+        left <= 2 && left + sr.width * zx >= bw - 2 && sr.height * o.zoom_y.to_f.abs >= bh * 0.5
+      rescue StandardError
+        false
+      end
+
+      def companion(o)
+        c = o.is_a?(Plane) ? Plane.new(o.viewport) : Sprite.new(o.viewport)
+        c.instance_variable_set(:@yami_ext, true)
+        c
+      end
+
+      def follow(o, c, side, m, bw)
+        c.bitmap = o.bitmap unless c.bitmap.equal?(o.bitmap)
+        c.z = o.z - 1
+        c.visible = true
+        c.opacity = o.opacity
+        c.blend_type = o.blend_type
+        (c.tone = o.tone) rescue nil
+        (c.color = o.color) rescue nil
+        c.zoom_x = o.zoom_x; c.zoom_y = o.zoom_y
+        if o.is_a?(Plane)
+          # a tiled background just keeps tiling: shifted by the margin, offset back
+          c.ox = o.ox + side * m
+          c.oy = o.oy
+        else
+          # the strip of picture at the screen's edge, mirrored outwards
+          sr = o.src_rect
+          zx = o.zoom_x.to_f
+          left = o.x - o.ox * zx
+          sw = (m / zx).ceil
+          edge = side < 0 ? sr.x + (0 - left) / zx : sr.x + (bw - left) / zx
+          sx = (side < 0 ? edge : edge - sw).round
+          c.mirror = true
+          c.src_rect.set(sx, sr.y, sw, sr.height)
+          c.x = side < 0 ? 0 : bw - sw * zx
+          c.y = o.y
+          c.ox = 0
+          c.oy = o.oy
+        end
+        set(c, side * m)
+      end
+
+      def extend_backgrounds(m, bw, bh)
+        @ext ||= {}.compare_by_identity
+        on = Yami::Features.on?("wide_bg")
+        seen = {}.compare_by_identity
+        if on
+          @objs.each do |o|
+            next unless (o.is_a?(Sprite) || o.is_a?(Plane)) && background?(o, bw, bh)
+            pair = (@ext[o] ||= [companion(o), companion(o)])
+            if !pair[0].viewport.equal?(o.viewport)
+              pair.each { |c| c.dispose unless c.disposed? }
+              pair = @ext[o] = [companion(o), companion(o)]
+            end
+            follow(o, pair[0], -1, m, bw)
+            follow(o, pair[1], 1, m, bw)
+            seen[o] = true
+          end
+        end
+        @ext.delete_if do |o, pair|
+          next false if seen[o]
+          gone = !alive?(o)
+          pair.each do |c|
+            next if c.disposed?
+            gone ? c.dispose : (c.visible = false)
+          end
+          gone
+        end
+      rescue StandardError => e
+        Yami.log_once("wide_bg", "wide backgrounds: #{e.class}: #{e.message} at #{e.backtrace&.first}")
+      end
+
+      def hide_extensions
+        @ext&.each_value { |pair| pair.each { |c| c.visible = false unless c.disposed? } }
       end
 
       def sync
@@ -2107,6 +2208,7 @@ if Yami::Wide.on?
           shifts[i] = s
           p[0].each { |o| set(o, s) }
         end
+        extend_backgrounds(m, bw, bh)
       rescue StandardError => e
         Yami.log_once("spread", "wide menus: #{e.class}: #{e.message} at #{e.backtrace&.first}")
       end
@@ -2338,6 +2440,7 @@ module Yami
       "instant_text" => Yami.flag("instant_text"),
       "minimap" => Yami.flag("minimap"),
       "wide_ui" => Yami.cfg("wide_ui", "true") == "true",
+      "wide_bg" => Yami.cfg("wide_bg", "true") == "true",
     }
     LOOK_KEYS = %w[look_scaling look_integer look_shader look_intensity].freeze
     @raw = nil

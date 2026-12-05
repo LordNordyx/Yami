@@ -42,6 +42,33 @@ check "HP bar moves with its databox", sh.(hp) == sh.(box) && sh.(box) > 0
 check "an Essentials window moves as one", sh.(frame) == sh.(text) && sh.(text) == sh.(cmd) && sh.(cmd) > 0
 check "a smaller viewport moves as one", sh.(list_vp) < 0
 check "blurred sides painted behind the UI", Graphics.ambient && Graphics.ambient[3] == true
+# the battle background carries on into the sides: its edges, mirrored
+field = Sprite.new(bvp); field.bitmap = Bitmap.new("Graphics/Battlebacks/field"); field.src_rect = Rect.new(0, 0, 640, 480)
+field.opacity = 255; field.z = 0
+Graphics.update
+ext = ObjectSpace.each_object(Sprite).select { |o| o.instance_variable_get(:@yami_ext) && o.visible }
+left = ext.find { |o| (o.yami_shift || 0) < 0 }; right = ext.find { |o| (o.yami_shift || 0) > 0 }
+check "background extended into both sides", left && right && left.bitmap.equal?(field.bitmap) && right.bitmap.equal?(field.bitmap)
+check "  left: the background's left edge, mirrored, drawn in the left side",
+      left && left.mirror && left.src_rect.x == 0 && left.src_rect.width == 106 && left.x == 0 && left.yami_shift == -106
+check "  right: its right edge, mirrored, drawn in the right side",
+      right && right.mirror && right.src_rect.x == 640 - 106 && right.x == 640 - 106 && right.yami_shift == 106
+check "  under the background and its battlers", left && left.z < field.z && (field.yami_shift || 0) == 0
+# a battle camera: the background twice the size, zoomed, panned right
+field.src_rect = Rect.new(0, 0, 800, 480); field.zoom_x = 2.0; field.zoom_y = 2.0; field.ox = 100; field.x = 0
+Graphics.update
+# screen x 0 shows picture x 100, screen x 640 shows picture x 420
+check "zoomed, panning background: the strips at the screen edges",
+      left.src_rect.x == 100 && left.src_rect.width == 53 && left.zoom_x == 2.0 &&
+      right.src_rect.x == 420 - 53 && right.x == 640 - 106
+field.src_rect = Rect.new(0, 0, 640, 480); field.zoom_x = 1.0; field.zoom_y = 1.0; field.ox = 0
+Yami::Features::STATE["wide_bg"] = false
+Graphics.update
+check "extended backgrounds off: the sides hidden", !left.visible && !right.visible
+Yami::Features::STATE["wide_bg"] = true
+field.dispose
+Graphics.update
+check "background gone: its sides gone too", left.disposed? && right.disposed?
 # a battler sliding in across the screen never jumps
 xs = (0..20).map { |i| foe.x = 640 - i * 30; Graphics.update; foe.x + sh.(foe) }
 check "a part sliding across moves smoothly", xs.each_cons(2).all? { |a, b| (a - b).abs <= 30 + 30 }

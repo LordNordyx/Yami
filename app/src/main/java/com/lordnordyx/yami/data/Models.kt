@@ -120,6 +120,8 @@ data class GameSettings(
     val minimap: Boolean = false,
     /** 16:9 menus: the game's menus and battles spread out to the screen edges (panoramic widescreen). */
     val wideUi: Boolean = true,
+    /** With wide menus: full-screen backgrounds (battles, menus) continue into the sides, mirrored. */
+    val wideBackgrounds: Boolean = true,
     /** What fills the sides of 4:3 menus in panoramic mode. */
     val menuSides: MenuSides = MenuSides.ART,
     /** Shiny odds for new Pokémon: 0 = the game's own, else 1 in N (512, 256, 128). */

@@ -72,6 +72,7 @@ object EngineConfig {
             appendLine("instant_text=${s.instantText}")
             appendLine("minimap=${s.minimap}")
             appendLine("wide_ui=${s.wideUi}")
+            appendLine("wide_bg=${s.wideBackgrounds}")
             appendLine("menu_sides=${s.menuSides.name.lowercase()}")
             appendLine("shiny_odds=${s.shinyOdds}")
             appendLine("control_file=${controlFile(runtime.dir, game.id).absolutePath}")
