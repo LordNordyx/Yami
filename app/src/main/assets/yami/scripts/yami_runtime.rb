@@ -592,6 +592,8 @@ module Yami
   # (centred) area, at its own size — games draw it back in their coordinates.
   def self.snap_ui(bmp)
     return bmp unless defined?(Yami::Wide) && Yami::Wide.panoramic? && bmp.is_a?(Bitmap)
+    # a transition snapshots the screen to animate it away: all of it
+    return bmp if Yami::Wide.map_caller?
     m = Yami::Wide.margin
     bw, bh = Yami::Wide.base
     return bmp unless m > 0 && bw && bmp.width > bw
@@ -1430,7 +1432,10 @@ module Yami
       # (scripts loaded from a folder are named "026_Spriteset_Map.rb": same names)
       RENDER_SECTION = /\A(?:Spriteset_Map|Spriteset_MapAnimation|Sprite_Character|
                           Tilemap|CustomTilemap|TilemapLoader|TilemapRenderer|
-                          DynamicShadows|Ombra|FootPrints?|WaterBubble)/ix
+                          DynamicShadows|Ombra|FootPrints?|WaterBubble|
+                          # screen transitions and battle intros: whole-screen effects
+                          Transitions?\b|\w*_Transitions?\b|PField_BattleAnimation|
+                          Overworld_Battle(?:Intro)?Animations?|Battle_?Intro_?Anim)/ix
       MAP_SECTION = /\A(?:Game_Map|Game_Player|Game_Character|Game_Event|Game_Follower|
                        Sprite_Reflection|Sprite_Shadow|Sprite_SurfBase|DependentEvent|Weather|
                        RPG__Weather|PField_Weather|Overworld_?Weather|Follow)/ix
@@ -1525,8 +1530,51 @@ module Yami
         kind == :map ? @site_map : @site_dialog
       end
 
+      # Inside the game's battle transition (pbBattleAnimation), outside the
+      # battle it wraps: the whole screen is the stage.
+      def full_depth; @full_depth || 0; end
+      def full_depth=(v); @full_depth = v; end
+
+      # the battle itself runs inside the transition's block: there the
+      # screen is the game's again (wide menus lay it out)
+      def suspend_full
+        d = @full_depth || 0
+        rd = @render_depth || 0
+        @full_depth = 0
+        @render_depth = 0
+        yield
+      ensure
+        @full_depth = d
+        @render_depth = rd
+      end
+
+      FULL_METHODS = %i[pbBattleAnimation pbBattleAnimationCore].freeze
+      # Wrapped once defined, and again if the game (or a plugin loaded
+      # later) redefines it; checked every second, two lookups.
+      def wrap_full_methods!
+        return if !panoramic? || ((@full_check = (@full_check || 0) - 1) > 0)
+        @full_check = 60
+        FULL_METHODS.each do |n|
+          next unless Object.private_method_defined?(n) || Object.method_defined?(n)
+          orig = Object.instance_method(n)
+          next if orig.source_location.to_a.first.to_s.include?("yami_")
+          priv = Object.private_method_defined?(n)
+          Object.send(:define_method, n) do |*a, &blk|
+            inner = blk && proc { |*x| Yami::Wide.suspend_full { blk.call(*x) } }
+            Yami::Wide.full_depth += 1
+            begin
+              orig.bind(self).call(*a, &inner)
+            ensure
+              Yami::Wide.full_depth -= 1
+            end
+          end
+          Object.send(:private, n) if priv
+          Yami.log("panoramic: #{n} (battle transition) drawn at full width")
+        end
+      end
+
       def map_caller?
-        return true if (@render_depth || 0) > 0
+        return true if (@render_depth || 0) > 0 || (@full_depth || 0) > 0
         key = site_key(caller_locations(2, 8))
         return map_caller_walk unless key
         cache = site_cache(:map)
@@ -1675,7 +1723,7 @@ if Yami::Wide.on?
   Graphics.resize_screen(Graphics.yami_width, Graphics.height)
   Yami.on_tick { Yami::Wide.claim!; Yami::Wide.center_pictures!; Yami::Wide::Curtains.sync; Yami::Wide::Layers.sync }
   # map overlay classes, as soon as they exist (one constant lookup per frame)
-  Yami.on_tick { Yami::Wide.wrap_render_classes! }
+  Yami.on_tick { Yami::Wide.wrap_render_classes!; Yami::Wide.wrap_full_methods! }
 
   # --- full-screen viewports ----------------------------------------------------
   module Yami::Wide
@@ -2050,16 +2098,34 @@ if Yami::Wide.on?
         vp = (o.viewport rescue nil)
         return false unless vp && vp.instance_variable_get(:@yami_full) && (vp.visible rescue true)
         b = (o.bitmap rescue nil)
-        return false unless b && !b.disposed? && b.instance_variable_get(:@yami_file)
+        return false unless b && !b.disposed?
+        file = b.instance_variable_get(:@yami_file)
         return false if (o.opacity rescue 255).to_i < 100
-        return true if o.is_a?(Plane)
+        return file ? true : false if o.is_a?(Plane)
         return false unless o.is_a?(Sprite)
         return false if o.mirror || o.zoom_x.to_f <= 0 || (o.angle.to_f != 0 rescue false)
         # covers the whole width (also a bigger, zoomed or panning one)
         zx = o.zoom_x.to_f
         sr = o.src_rect
         left = o.x - o.ox * zx
-        left <= 2 && left + sr.width * zx >= bw - 2 && sr.height * o.zoom_y.to_f.abs >= bh * 0.5
+        return false unless left <= 2 && left + sr.width * zx >= bw - 2
+        h = sr.height * o.zoom_y.to_f.abs
+        return h >= bh * 0.5 if file
+        # drawn, not loaded (a battle intro's black bars, a solid panel): only
+        # when solid at both edges - never a see-through text canvas
+        h >= bh * 0.15 && opaque_edges?(b, sr, left, zx, bw)
+      rescue StandardError
+        false
+      end
+
+      def opaque_edges?(b, sr, left, zx, bw)
+        xs = [sr.x + ((0 - left) / zx).floor, sr.x + ((bw - 1 - left) / zx).floor]
+        xs.all? do |x|
+          [0.2, 0.5, 0.8].all? do |f|
+            y = sr.y + (sr.height * f).to_i
+            x >= 0 && x < b.width && y >= 0 && y < b.height && b.get_pixel(x, y).alpha.to_i >= 250
+          end
+        end
       rescue StandardError
         false
       end

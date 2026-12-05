@@ -69,6 +69,44 @@ Yami::Features::STATE["wide_bg"] = true
 field.dispose
 Graphics.update
 check "background gone: its sides gone too", left.disposed? && right.disposed?
+# drawn layers: a battle intro's solid black bar is extended, a see-through text canvas is not
+class Bitmap
+  def get_pixel(x, y); Color.new(0, 0, 0, @solid ? 255 : 0); end
+  attr_accessor :solid
+end
+bar = sprite.(bvp, 0, 0, 640, 200); bar.bitmap.solid = true; bar.z = 50
+txt = sprite.(bvp, 0, 0, 640, 480); txt.z = 60
+Graphics.update
+exts = ->(o) { Yami::Wide::Spread.instance_variable_get(:@ext)[o] }
+check "solid drawn bar (battle intro) extended into the sides", exts.(bar)&.all?(&:visible)
+check "see-through text canvas not extended", exts.(txt).nil?
+bar.dispose; txt.dispose
+# battle transitions: the game's pbBattleAnimation (a UI-side section)
+# snapshots the screen and animates it; the battle runs inside its block
+eval(<<~RB, TOPLEVEL_BINDING, "100:PField_Field")
+  def pbBattleAnimation(bgm = nil)
+    $t_width = Graphics.width
+    $t_vp = Viewport.new(0, 0, Graphics.width, Graphics.height)
+    $t_snap = Graphics.snap_to_bitmap
+    yield if block_given?
+    $t_after = Graphics.width
+  end
+  def pbWildBattle
+    pbBattleAnimation { $b_width = Graphics.width; $b_vp = Viewport.new(0, 0, Graphics.width, Graphics.height) }
+  end
+RB
+module Graphics; class << self; def yami_native_snap(*); Bitmap.new(852, 480); end; end; end
+61.times { Graphics.update }
+eval("pbWildBattle", TOPLEVEL_BINDING, "101:Battle_Start")
+check "transition sees the whole screen width", $t_width == 852 && $t_after == 852
+check "transition viewport spans the whole screen", $t_vp.rect.width == 852 && $t_vp.yami_unclipped
+check "transition snapshot is the whole screen", $t_snap.width == 852
+check "the battle inside it keeps the game's width (wide menus lay it out)", $b_width == 640 && $b_vp.rect.width == 640
+eval(<<~RB, TOPLEVEL_BINDING, "053_Transitions.rb")
+  def yami_test_transition; $tr_width = Graphics.width; end
+RB
+eval("yami_test_transition", TOPLEVEL_BINDING, "120:Scene_Something")
+check "screen transitions section draws at full width", $tr_width == 852
 # a battler sliding in across the screen never jumps
 xs = (0..20).map { |i| foe.x = 640 - i * 30; Graphics.update; foe.x + sh.(foe) }
 check "a part sliding across moves smoothly", xs.each_cons(2).all? { |a, b| (a - b).abs <= 30 + 30 }
