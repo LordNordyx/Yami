@@ -72,6 +72,7 @@ class PlayerActivity : SDLActivity(), InputManager.InputDeviceListener {
     private var lastStateMsg = ""
     private var reportSeq = 0
     private var reportCmd = ""
+    private var recordCmd = ""
     private var lastReport = ""
     /** Set when the player (not the game) ended the session: quit, restart. */
     private var userQuit = false
@@ -346,6 +347,7 @@ class PlayerActivity : SDLActivity(), InputManager.InputDeviceListener {
      */
     private fun shareReport(r: String) {
         val (stamp, txtPath, pngPath) = r.split('|').let { Triple(it.getOrNull(0).orEmpty(), it.getOrNull(1).orEmpty(), it.getOrNull(2).orEmpty()) }
+        val sheetPath = r.split('|').getOrNull(3).orEmpty()
         Thread {
             val out = File(cacheDir, "exports").apply { mkdirs() }
             val txt = File(out, "yami-report-$stamp.txt")
@@ -363,6 +365,12 @@ class PlayerActivity : SDLActivity(), InputManager.InputDeviceListener {
             val uris = ArrayList<android.net.Uri>().apply {
                 add(androidx.core.content.FileProvider.getUriForFile(this@PlayerActivity, auth, txt))
                 png?.let { add(androidx.core.content.FileProvider.getUriForFile(this@PlayerActivity, auth, it)) }
+                // the battle recorder's film strip, if one was made
+                File(sheetPath).takeIf { sheetPath.isNotEmpty() && it.exists() }?.let { src ->
+                    val dst = File(out, "yami-battle-start-$stamp.png")
+                    runCatching { src.copyTo(dst, overwrite = true) }
+                    if (dst.exists()) add(androidx.core.content.FileProvider.getUriForFile(this@PlayerActivity, auth, dst))
+                }
             }
             runOnUiThread {
                 val send = Intent(if (uris.size > 1) Intent.ACTION_SEND_MULTIPLE else Intent.ACTION_SEND).apply {
@@ -424,6 +432,7 @@ class PlayerActivity : SDLActivity(), InputManager.InputDeviceListener {
                 appendLine("look_intensity=${settings.shaderIntensity}")
                 if (stateCmd.isNotEmpty()) appendLine("state_cmd=$stateCmd")
                 if (reportCmd.isNotEmpty()) appendLine("report_cmd=$reportCmd")
+                if (recordCmd.isNotEmpty()) appendLine("record_cmd=$recordCmd")
             })
         }
     }
@@ -458,6 +467,12 @@ class PlayerActivity : SDLActivity(), InputManager.InputDeviceListener {
         when (a) {
             QuickMenuView.Action.LOOK_NEXT, QuickMenuView.Action.LOOK_PREV,
             QuickMenuView.Action.SLOT_NEXT, QuickMenuView.Action.SLOT_PREV -> {}
+            QuickMenuView.Action.RECORD -> {
+                // the next battle start is filmed and timed; it goes into the next report
+                recordCmd = "${++reportSeq}-${System.currentTimeMillis()}"
+                writeControl()
+                Toast.makeText(this, "The next battle start will be recorded. Then use Report a problem.", Toast.LENGTH_LONG).show()
+            }
             QuickMenuView.Action.REPORT -> {
                 // the game takes the picture on its next frame, with the menu gone
                 reportCmd = "${++reportSeq}-${System.currentTimeMillis()}"

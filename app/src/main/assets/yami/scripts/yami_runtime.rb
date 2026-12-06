@@ -210,6 +210,7 @@ class << Graphics
   alias_method :yami_update, :update
   def update(*args)
     return if defined?(Yami::Intro) && Yami::Intro.intercept_update
+    Yami::Recorder.on_update(true) if defined?(Yami::Recorder) && Yami::Recorder.on
     Yami.tick
     t = Process.clock_gettime(Process::CLOCK_MONOTONIC)
     r = yami_update(*args)
@@ -2564,6 +2565,8 @@ module Yami
           Yami::SaveStates.request(v)
         elsif k == "report_cmd"
           Yami::Inspector.request(v)
+        elsif k == "record_cmd"
+          Yami::Recorder.request(v)
         elsif STATE.key?(k)
           STATE[k] = v == "true"
         elsif LOOK_KEYS.include?(k)
@@ -3294,12 +3297,15 @@ module Yami
       txt = File.join(dir, "report-#{stamp}.txt")
       png = File.join(dir, "report-#{stamp}.png")
       begin
-        snap = Graphics.snap_to_bitmap
+        # the whole screen as it is shown (wide modes: not only the 4:3 middle)
+        snap = Graphics.respond_to?(:yami_native_snap) ? Graphics.yami_native_snap : Graphics.snap_to_bitmap
         snap.to_file(png) if snap.respond_to?(:to_file)
         snap.dispose
       rescue StandardError
         png = ""
       end
+      sheet = Yami::Recorder.sheet_path
+      sheet = "" unless sheet && File.exist?(sheet)
       Yami::RAISED_PAUSED[0] = true
       text = begin
         report
@@ -3307,7 +3313,7 @@ module Yami
         Yami::RAISED_PAUSED[0] = false
       end
       IO.write(txt, text)
-      Yami.status("report", "#{stamp}|#{txt}|#{png}")
+      Yami.status("report", "#{stamp}|#{txt}|#{png}|#{sheet}")
       Yami.log("problem report written: #{txt}")
     rescue StandardError => e
       Yami.log("problem report failed: #{e.class}: #{e.message}")
@@ -3380,6 +3386,12 @@ module Yami
       out = []
       out << "Yami problem report · #{Time.now} · frame #{Yami.frame_no} · Graphics.frame_count #{(Graphics.frame_count rescue "?")}"
       out << "scene: #{$scene.class}   screen #{(Graphics.width rescue "?")}x#{(Graphics.height rescue "?")}   widescreen #{(Yami::Wide.mode rescue "?")}"
+
+      if (tl = Yami::Recorder.timeline_text)
+        out << "\n== Last battle start, frame by frame (ms since start, phase, frame drawn?, the game's frame counter,"
+        out << "   background layers carried into the sides, Yami's black cover opacity, the game's code running)"
+        out << tl
+      end
 
       out << "\n== Map"
       out << try {
@@ -3923,6 +3935,7 @@ module Yami
         wide = wide?
         Yami::Wide.full_depth += 1 if wide
         own = yami?
+        Yami::Recorder.start(own)
         @t0 = now if own
         @t_anim = @t_block = nil
         snap = own ? snapshot : nil
@@ -3942,6 +3955,7 @@ module Yami
           finish_intro
           cover_off
           @state = nil
+          Yami::Recorder.finish
         end
       end
 
@@ -3960,7 +3974,9 @@ module Yami
         case @state
         when :intro
           @state = :busy
+          Yami::Recorder.mark("Yami's intro starts")
           play_intro
+          Yami::Recorder.mark("Yami's intro done; the game's own transition runs hidden")
           @t_anim = now
           cover_on
           @state = :hidden
@@ -3979,6 +3995,7 @@ module Yami
             if @fade >= 6 || !@cover
               cover_off
               @state = :battle
+              Yami::Recorder.mark("cover gone: the battle is visible")
               report_timing
             else
               @cover.opacity = 255 * (1 - @fade / 6.0)
@@ -3996,12 +4013,14 @@ module Yami
               need = 2
             end
             if @settled >= need || @lift >= frames(1.2)
+              Yami::Recorder.mark("cover starts fading (#{@settled >= need ? "settled" : "time limit"})")
               @lift_reason = @settled >= need ? (wait_for_sides? ? "#{@last_n} background layer(s) in 16:9" : "first frames") : "waited 1.2 s"
               @fade = 0
             end
           end
           false
         when :hidden, :exit_hidden
+          Yami::Recorder.on_update(@skips % 30 == 29)
           # the game's own frames: not drawn, not waited for - but every 8th
           # one goes through, so the frame counter and the window keep moving
           @hidden_n = (@hidden_n || 0) + 1 if @state == :hidden
@@ -4026,6 +4045,7 @@ module Yami
         @snap&.dispose unless @snap&.disposed?
         @snap = nil
         @t_block = now
+        Yami::Recorder.mark("the battle begins (pbBattleAnimation's block)")
         if @cover_vp
           @state = :lift
           @lift = 0
@@ -4113,8 +4133,22 @@ module Yami
       end
 
       def frame
+        Yami::Recorder.on_update(true)
         Yami.tick
         Graphics.yami_update
+      end
+
+      def state; @state; end
+      def cover; @cover; end
+
+      # a picture of what is under the cover (the recorder's film strip)
+      def without_cover
+        v = @cover_vp
+        was = v && !v.disposed? && v.visible
+        v.visible = false if was
+        yield
+      ensure
+        v.visible = true if was
       end
 
       def flash(vp, times = 2)
@@ -4329,6 +4363,158 @@ if Graphics.respond_to?(:transition)
     def transition(*a)
       return yami_native_transition(0) if Yami::Intro.hiding?
       yami_native_transition(*a)
+    end
+  end
+end
+
+# =============================================================================
+#  Battle recorder: what happens on screen, frame by frame, at a battle start
+# =============================================================================
+# Every battle start is timed in a short timeline (cheap: one row per game
+# frame). With "Record next battle" from the in-game menu, Yami also keeps a
+# film strip: a small picture every few frames - taken with Yami's black
+# cover lifted, so it shows what the game is drawing underneath - and puts
+# both into the next problem report: the timeline as text, the strip as a
+# second picture.
+module Yami
+  module Recorder
+    MAX_ROWS = 1200
+    MAX_SHOTS = 42
+    @on = false
+    @armed = false
+
+    class << self
+      attr_reader :on
+
+      def request(v)
+        return if v.to_s.empty? || v == @seq
+        @seq = v
+        @armed = true
+        Yami.status("state_msg", "#{v}|Recording the next battle start")
+      end
+
+      def dir
+        d = File.join(Yami.cfg("save_dir").to_s, ".reports")
+        Dir.mkdir(d) unless File.directory?(d)
+        d
+      end
+
+      def sheet_path; @sheet; end
+      def timeline_text; @text; end
+
+      def now; Process.clock_gettime(Process::CLOCK_MONOTONIC); end
+      def ms; ((now - @t0) * 1000).round; end
+
+      def start(own)
+        @on = true
+        @film = @armed
+        @armed = false
+        @t0 = now
+        @rows = []
+        @shots = []
+        @n = 0
+        @after = nil
+        mark(own ? "battle start (Battle transitions: Yami's)" : "battle start (Battle transitions: the game's own)")
+      rescue StandardError
+        @on = false
+      end
+
+      def mark(what)
+        return unless @on
+        @rows << [ms, "## #{what}"]
+      end
+
+      # where the game's code is: the first frame outside Yami
+      def game_spot
+        caller_locations(3, 14).each do |l|
+          p = l.path.to_s
+          next if p.include?("yami_") || p.start_with?("<")
+          return "#{File.basename(p)}:#{l.lineno} #{l.label}"
+        end
+        "?"
+      rescue StandardError
+        "?"
+      end
+
+      def on_update(drawn)
+        return unless @on
+        @n += 1
+        st = Yami::Intro.state
+        ext = defined?(Yami::Wide::Spread) ? Yami::Wide::Spread.extended_count : 0
+        cov = Yami::Intro.cover
+        @rows << [ms, st.inspect, drawn ? "drawn" : "skipped", Graphics.frame_count.to_i, ext,
+                  cov && !cov.disposed? ? cov.opacity.to_i : "-", game_spot] if @rows.size < MAX_ROWS
+        shoot(st) if @film && @n % 4 == 1 && @shots.size < MAX_SHOTS
+        if st == :battle || st.nil?
+          @after ||= @n
+          stop if @n - @after > 75
+        end
+        stop if @rows.size >= MAX_ROWS
+      rescue StandardError => e
+        Yami.log_once("rec", "recorder: #{e.class}: #{e.message}")
+        @on = false
+      end
+
+      def shoot(st)
+        pic = nil
+        Yami::Intro.without_cover do
+          pic = Graphics.respond_to?(:yami_native_snap) ? Graphics.yami_native_snap : Graphics.snap_to_bitmap
+        end
+        tw = 228
+        th = (tw * pic.height.to_f / pic.width).round
+        small = Bitmap.new(tw, th)
+        small.stretch_blt(small.rect, pic, pic.rect)
+        pic.dispose
+        @shots << [small, ms, st.inspect]
+      rescue StandardError => e
+        Yami.log_once("rec_shot", "recorder: no picture (#{e.class}: #{e.message})")
+        @film = false
+      end
+
+      # the battle is over before the recorder had enough: keep what it has
+      def finish
+        stop if @on
+      end
+
+      def stop
+        @on = false
+        mark_text = []
+        @rows.each do |r|
+          mark_text << (r.size == 2 ? format("%6d ms  %s", *r) :
+                        format("%6d ms  %-12s %-8s fc=%-6d sides=%d cover=%-4s %s", *r))
+        end
+        @text = mark_text.join("\n")
+        IO.write(File.join(dir, "last-battle-start.txt"), @text) rescue nil
+        Yami.log("battle recorder: #{@rows.size} rows#{@shots.empty? ? "" : ", #{@shots.size} pictures"}")
+        write_sheet unless @shots.empty?
+      rescue StandardError => e
+        Yami.log("recorder: #{e.class}: #{e.message}")
+      end
+
+      def write_sheet
+        cols = 6
+        tw = @shots[0][0].width; th = @shots[0][0].height
+        rows = (@shots.size + cols - 1) / cols
+        pad = 4; lab = 16
+        sheet = Bitmap.new(cols * (tw + pad) + pad, rows * (th + lab + pad) + pad)
+        sheet.fill_rect(sheet.rect, Color.new(20, 20, 28))
+        sheet.font.size = 12
+        @shots.each_with_index do |(b, t, st), i|
+          x = pad + (i % cols) * (tw + pad)
+          y = pad + (i / cols) * (th + lab + pad)
+          sheet.blt(x, y + lab, b, b.rect)
+          sheet.font.color = Color.new(230, 230, 240)
+          sheet.draw_text(x + 2, y, tw - 4, lab, "#{t} ms  #{st}")
+          b.dispose
+        end
+        @shots.clear
+        @sheet = File.join(dir, "battle-start-#{Time.now.strftime("%H%M%S")}.png")
+        sheet.to_file(@sheet) if sheet.respond_to?(:to_file)
+        sheet.dispose
+        Yami.status("state_msg", "#{Time.now.to_i}|Battle start recorded - send it with Report a problem")
+      rescue StandardError => e
+        Yami.log("recorder: film strip failed: #{e.class}: #{e.message}")
+      end
     end
   end
 end

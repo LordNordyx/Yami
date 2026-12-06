@@ -31,7 +31,7 @@ class QuickMenuView(
 
     enum class Action {
         RESUME, LOOK_NEXT, LOOK_PREV, STATE_SAVE, STATE_LOAD, SLOT_NEXT, SLOT_PREV, TURBO, INSTANT_TEXT, MINIMAP, WIDE_UI, TOUCH, EDIT_LAYOUT, RESET_LAYOUT, INFO,
-        SCREENSHOT, LOG, REPORT, SOFT_RESET, RESTART, QUIT,
+        SCREENSHOT, LOG, REPORT, RECORD, SOFT_RESET, RESTART, QUIT,
     }
 
     data class State(val turbo: Boolean, val touchVisible: Boolean, val info: Boolean, val title: String,
@@ -109,6 +109,7 @@ class QuickMenuView(
         add(Action.INFO, "FPS & clock", onOff(s.info))
         add(Action.SCREENSHOT, "Screenshot")
         add(Action.REPORT, "Report a problem", "what's on screen")
+        add(Action.RECORD, "Record next battle", "frame by frame")
         add(Action.LOG, "Engine log")
         add(Action.SOFT_RESET, "Soft reset")
         add(Action.RESTART, "Restart game")

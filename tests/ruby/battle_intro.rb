@@ -68,7 +68,18 @@ end
 check "while hidden, the game's own Graphics.transition finishes at once", $transitions.include?(0)
 check "a wait timed on Graphics.frame_count takes its own number of updates while hidden", $waited <= 61
 $transitions.clear
+# the battle recorder: armed from the in-game menu, it times and films the next battle start
+Yami::CFG["battle_intro_style"] = "shatter"
+Yami::Recorder.request("1-1")
+battle
+tl = Yami::Recorder.timeline_text.to_s
+check "recorder: the battle start timed frame by frame, with its phases",
+      tl.include?("## Yami's intro starts") && tl.include?("## the battle begins") &&
+      tl.include?("## cover gone") && tl.lines.count { |l| l.include?("fc=") } > 20
+check "recorder: each row says where the game's code is", tl.include?("PField_Field") || tl.include?("100")
+check "recorder: the timeline goes into the next report", Yami::Inspector.report.include?("== Last battle start")
 Yami::CFG["battle_intro"] = "game"
+$transitions.clear
 $draws = 0
 battle
 check "Battle intro: game's own - every frame of it drawn, its transition as written",
