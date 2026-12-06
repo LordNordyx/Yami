@@ -2213,6 +2213,10 @@ if Yami::Wide.on?
         Yami.log_once("wide_bg", "wide backgrounds: #{e.class}: #{e.message} at #{e.backtrace&.first}")
       end
 
+      def extended?
+        (@ext || {}).any? { |_, pr| pr.any? { |c| !c.disposed? && c.visible } }
+      end
+
       def hide_extensions
         @ext&.each_value { |pair| pair.each { |c| c.visible = false unless c.disposed? } }
       end
@@ -3915,6 +3919,8 @@ module Yami
         wide = wide?
         Yami::Wide.full_depth += 1 if wide
         own = yami?
+        @t0 = now if own
+        @t_anim = @t_block = nil
         snap = own ? snapshot : nil
         @state = :intro if own && snap
         inner = blk && proc do |*x|
@@ -3951,26 +3957,41 @@ module Yami
         when :intro
           @state = :busy
           play_intro
+          @t_anim = now
           cover_on
           @state = :hidden
           @skips = 0
+          @hidden_n = 0
           true
         when :lift
-          # the battle's first frames under the cover: its wide layout and
-          # extended background are in place before anything is seen; then
-          # the cover fades out in a few frames
+          # the battle's first frames stay under the cover until its 16:9
+          # picture is complete - in wide modes, until its background has
+          # been carried into the sides (at most a second); then the cover
+          # fades out in a few frames
           @lift += 1
-          k = @lift - 3
-          if k >= 6 || !@cover
-            cover_off
-            @state = :battle
-          elsif k > 0
-            @cover.opacity = 255 * (1 - k / 6.0)
+          @first_frame ||= now
+          if @fade
+            @fade += 1
+            if @fade >= 6 || !@cover
+              cover_off
+              @state = :battle
+              report_timing
+            else
+              @cover.opacity = 255 * (1 - @fade / 6.0)
+            end
+          else
+            ready = !wait_for_sides? || Yami::Wide::Spread.extended?
+            @settled = ready ? (@settled || 0) + 1 : 0
+            if @settled >= 2 || @lift >= frames(1.0)
+              @lift_reason = @settled >= 2 ? (wait_for_sides? ? "background in 16:9" : "first frames") : "waited 1 s"
+              @fade = 0
+            end
           end
           false
         when :hidden, :exit_hidden
           # the game's own frames: not drawn, not waited for - but every 8th
           # one goes through, so the frame counter and the window keep moving
+          @hidden_n = (@hidden_n || 0) + 1 if @state == :hidden
           @skips += 1
           if @skips % 30 == 0 || @skips > 1800
             Yami.tick
@@ -3986,12 +4007,33 @@ module Yami
         return unless @state == :hidden || @state == :intro || @state == :busy
         @snap&.dispose unless @snap&.disposed?
         @snap = nil
+        @t_block = now
         if @cover_vp
           @state = :lift
           @lift = 0
+          @fade = nil
+          @settled = 0
+          @first_frame = nil
         else
           @state = :battle
         end
+      end
+
+      def now; Process.clock_gettime(Process::CLOCK_MONOTONIC); end
+
+      def wait_for_sides?
+        wide? && defined?(Yami::Wide::Spread) && Yami::Wide::Spread.active? && Yami::Features.on?("wide_bg")
+      end
+
+      # where the time went, once per battle (in the session log / reports)
+      def report_timing
+        return unless @t0
+        ms = ->(a, b) { a && b ? ((b - a) * 1000).round : "?" }
+        Yami.log("battle start: Yami's intro #{ms.(@t0, @t_anim)} ms, game's own transition (hidden) " \
+                 "#{ms.(@t_anim, @t_block)} ms over #{@hidden_n} updates, battle set-up until its first frame " \
+                 "#{ms.(@t_block, @first_frame)} ms, cover lifted after #{@lift} frames (#{@lift_reason}); " \
+                 "black in all #{ms.(@t_anim, now)} ms")
+        @t0 = nil
       end
 
       # while hidden, the game's own screen transitions finish at once
