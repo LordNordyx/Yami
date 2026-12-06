@@ -4182,6 +4182,7 @@ module Yami
             Yami::Recorder.mark("the battle's opening: time limit")
           end
           @lift += 1
+          animate_cover
           if @fade
             @fade += 1
             if @fade >= 6 || !@cover
@@ -4190,7 +4191,7 @@ module Yami
               Yami::Recorder.mark("cover gone: the battle is visible")
               report_timing
             else
-              @cover.opacity = 255 * (1 - @fade / 6.0)
+              cover_opacity(1 - @fade / 6.0)
             end
           else
             # every layer of the background (sky, ground, platforms...) in
@@ -4226,7 +4227,11 @@ module Yami
       def fast_forward
         Yami::Recorder.on_update(@skips % 30 == 29)
         @skips += 1
-        if @skips % 30 == 0 || @skips > 1800
+        t = now
+        # drawn ~30 times a second (the swirl turns smoothly), the rest skipped
+        if @last_draw.nil? || t - @last_draw >= 1.0 / 30 || @skips > 3600
+          @last_draw = t
+          animate_cover
           Yami.tick
           Graphics.yami_update
         else
@@ -4321,6 +4326,8 @@ module Yami
         v
       end
 
+      # While the game works out of sight: a swirl turning on black instead
+      # of a plain black screen
       def cover_on
         return if @cover_vp && !@cover_vp.disposed?
         @cover_vp = stage
@@ -4329,12 +4336,85 @@ module Yami
         @cover.bitmap.fill_rect(0, 0, 8, 8, Color.new(0, 0, 0))
         @cover.zoom_x = screen_w / 8.0 + 1
         @cover.zoom_y = screen_h / 8.0 + 1
+        @swirl = []
+        @swirl_t0 = now
+        @last_draw = nil
+        @cover_alpha = 1.0
+        b = swirl_bitmap
+        return unless b
+        z = screen_h / 360.0
+        [[1.0, 255], [1.9, 70]].each_with_index do |(zoom, op), i|
+          sp = Sprite.new(@cover_vp)
+          sp.bitmap = b
+          sp.ox = b.width / 2
+          sp.oy = b.height / 2
+          sp.x = screen_w / 2
+          sp.y = screen_h / 2
+          sp.zoom_x = sp.zoom_y = z * zoom
+          sp.opacity = 0
+          sp.z = 1 + i
+          sp.instance_variable_set(:@yami_op, op)
+          @swirl << sp
+        end
+      rescue StandardError => e
+        Yami.log_once("swirl", "battle start swirl: #{e.class}: #{e.message}")
+      end
+
+      # four arms of square "pixels", bright at the heart, fading outwards
+      def swirl_bitmap
+        return @swirl_bmp if @swirl_bmp && !@swirl_bmp.disposed?
+        size = 320
+        c = size / 2.0
+        b = Bitmap.new(size, size)
+        arms = 4
+        n = 70
+        arms.times do |arm|
+          n.times do |i|
+            f = i / n.to_f
+            r = 8 + f * 148
+            a = arm * Math::PI * 2 / arms + f * Math::PI * 2.4
+            d = (2 + f * 9).round
+            alpha = (255 * (1 - f)**0.7).round
+            next if alpha < 8
+            x = (c + r * Math.cos(a) - d / 2.0).round
+            y = (c + r * Math.sin(a) - d / 2.0).round
+            b.fill_rect(x, y, d, d, Color.new(185 + (60 * (1 - f)).round, 200 + (40 * (1 - f)).round, 255, alpha))
+          end
+        end
+        b.fill_rect(c.round - 5, c.round - 5, 10, 10, Color.new(255, 255, 255, 230))
+        @swirl_bmp = b
+      rescue StandardError
+        nil
+      end
+
+      def animate_cover
+        return unless @swirl && !@swirl.empty?
+        t = now - (@swirl_t0 || now)
+        fade_in = [t / 0.35, 1.0].min
+        @swirl.each_with_index do |sp, i|
+          next if sp.disposed?
+          sp.angle = i.zero? ? -t * 200 : t * 70
+          pulse = 1 + 0.05 * Math.sin(t * 5 + i)
+          base = sp.instance_variable_get(:@yami_z) || (sp.instance_variable_set(:@yami_z, sp.zoom_x); sp.zoom_x)
+          sp.zoom_x = sp.zoom_y = base * pulse
+          sp.opacity = sp.instance_variable_get(:@yami_op) * fade_in * (@cover_alpha || 1.0)
+        end
+      rescue StandardError
+        nil
+      end
+
+      def cover_opacity(f)
+        @cover_alpha = f
+        @cover.opacity = 255 * f if @cover
+        animate_cover
       end
 
       def cover_off
         return unless @cover_vp
         @cover&.bitmap&.dispose
         @cover&.dispose
+        (@swirl || []).each { |sp| sp.dispose unless sp.disposed? }
+        @swirl = []
         @cover_vp.dispose unless @cover_vp.disposed?
         @cover_vp = @cover = nil
       end
@@ -4608,6 +4688,13 @@ if Graphics.respond_to?(:transition)
     alias_method :yami_native_transition, :transition
     def transition(*a)
       return yami_native_transition(0) if Yami::Intro.hiding?
+      # A new scene fades in here before its first Graphics.update: set the
+      # 16:9 layout for it now, or a map shows clipped to 4:3 (as the
+      # load screen before it was) until the fade is over
+      if defined?(Yami::Wide::Layers) && Yami::Wide.on?
+        (Yami::Wide::Curtains.sync rescue nil)
+        (Yami::Wide::Layers.sync rescue nil)
+      end
       yami_native_transition(*a)
     end
   end
