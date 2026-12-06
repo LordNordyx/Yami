@@ -4256,10 +4256,19 @@ module Yami
   end
 end
 Yami.on_tick { Yami::Intro.wrap! }
-Graphics.singleton_class.prepend(Module.new do
-  def transition(*a)
-    return super(0) if Yami::Intro.hiding?
-    super
+# Graphics.transition, instant while the game's own battle transition is
+# hidden. Hooked the way games themselves hook it (alias + redefine in the
+# singleton class), never with prepend: older Essentials aliases and
+# redefines transition after Yami loads, and a prepended module would sit in
+# front of the game's version - the game's alias would call Yami's, Yami's
+# super the game's, forever (Anil froze on its title screen).
+if Graphics.respond_to?(:transition)
+  class << Graphics
+    alias_method :yami_native_transition, :transition
+    def transition(*a)
+      return yami_native_transition(0) if Yami::Intro.hiding?
+      yami_native_transition(*a)
+    end
   end
-end)
+end
 

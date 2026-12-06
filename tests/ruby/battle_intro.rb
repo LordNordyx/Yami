@@ -20,7 +20,7 @@ module Graphics
   end
 end
 $draws = 0
-module Graphics; class << self; def transition(d = 8, *); $transitions << d; end; def freeze; end; end; end
+module Graphics; class << self; def yami_native_transition(d = 8, *); $transitions << d; end; def freeze; end; end; end
 $transitions = []
 eval(<<~RB, TOPLEVEL_BINDING, "100:PField_Field")
   def pbBattleAnimation(bgm = nil)
@@ -65,4 +65,24 @@ $draws = 0
 battle
 check "Battle intro: game's own - every frame of it drawn, its transition as written",
       $log == %i[bgm battle back] && $draws == 40 + 10 + 30 && $transitions == [20]
+# older Essentials aliases and redefines Graphics.transition after Yami
+# loads (Anil froze on its title screen when Yami's hook recursed with it)
+eval(<<~RB, TOPLEVEL_BINDING, "030:Transitions")
+  module Graphics
+    class << self
+      alias_method :transition_KGC, :transition
+      def transition(duration = 8, filename = "", vague = 20)
+        $game_transition = duration
+        transition_KGC(duration, filename, vague)
+      end
+    end
+  end
+RB
+ok = begin
+  Graphics.transition(12)
+  true
+rescue SystemStackError
+  false
+end
+check "a game redefining Graphics.transition on top of Yami's: no endless loop", ok && $game_transition == 12
 exit($fails.zero? ? 0 : 1)
