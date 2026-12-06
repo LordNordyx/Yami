@@ -2065,6 +2065,7 @@ if Yami::Wide.on?
           return nil if w <= 0 || h <= 0
           [vx + o.x, o.y, w, h]
         else
+          return nil unless o.respond_to?(:src_rect)
           b = o.bitmap
           return nil if b.nil? || b.disposed? || o.opacity.to_i == 0
           sr = o.src_rect
@@ -2123,7 +2124,14 @@ if Yami::Wide.on?
         zx = o.zoom_x.to_f
         sr = o.src_rect
         left = o.x - o.ox * zx
-        return false unless left <= 2 && left + sr.width * zx >= bw - 2
+        wide = sr.width * zx
+        unless left <= 2 && left + wide >= bw - 2
+          # a battle's background sliding in (Essentials v20/21 slide the
+          # backdrop across as the battle opens): carried on too, from wherever
+          # its edges are, so the sides never show the battle's 4:3 first
+          return false unless file && wide >= bw - 4 && left < bw && left + wide > 0 &&
+                              defined?(Yami::Intro) && Yami::Intro.opening?
+        end
         h = sr.height * o.zoom_y.to_f.abs
         # fills most of its viewport's height (a battle viewport can be shorter than the screen)
         vh = (vp.rect.height rescue bh)
@@ -2167,16 +2175,26 @@ if Yami::Wide.on?
           c.ox = o.ox + side * m
           c.oy = o.oy
         else
-          # the strip of picture at the screen's edge, mirrored outwards
+          # the strip of picture at its edge (the screen's, or its own while
+          # it slides in), mirrored outwards to the outer edge of the side
           sr = o.src_rect
           zx = o.zoom_x.to_f
           left = o.x - o.ox * zx
-          sw = (m / zx).ceil
-          edge = side < 0 ? sr.x + (0 - left) / zx : sr.x + (bw - left) / zx
-          sx = (side < 0 ? edge : edge - sw).round
+          right = left + sr.width * zx
+          if side < 0
+            e = [left, 0].max
+            sw = [((e + m) / zx).ceil, sr.width].min
+            sx = (sr.x + (e - left) / zx).round
+            sw = [sw, sr.x + sr.width - sx].min
+            c.x = e + m - sw * zx
+          else
+            e = [right, bw].min
+            sw = [((bw + m - e) / zx).ceil, sr.width].min
+            sx = [(sr.x + (e - left) / zx).round - sw, sr.x].max
+            c.x = e - m
+          end
           c.mirror = true
-          c.src_rect.set(sx, sr.y, sw, sr.height)
-          c.x = side < 0 ? 0 : bw - sw * zx
+          c.src_rect.set(sx, sr.y, [sw, 1].max, sr.height)
           c.y = o.y
           c.ox = 0
           c.oy = o.oy
@@ -4150,6 +4168,13 @@ module Yami
       def state; @state; end
       def cover; @cover; end
 
+      # the battle's first few seconds (its own opening animation)
+      def opening?
+        (@state == :lift || @state == :battle) && @first_frame && now - @first_frame < 4.0
+      rescue StandardError
+        false
+      end
+
       # a picture of what is under the cover (the recorder's film strip)
       def without_cover
         v = @cover_vp
@@ -4478,7 +4503,7 @@ module Yami
           next if p.include?("yami_") || p.start_with?("<")
           # a Graphics.update wrapper: called from another update - skip it
           nxt = locs[i + 1]
-          next if out.empty? && l.label.to_s =~ /update\z/ && nxt && nxt.label.to_s =~ /update\z/
+          next if out.empty? && l.label.to_s =~ /update\z/i && nxt && nxt.label.to_s =~ /update\z/i
           out << "#{File.basename(p)}:#{l.lineno} #{l.label}"
           break if out.size >= 3
         end

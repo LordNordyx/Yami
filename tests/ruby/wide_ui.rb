@@ -65,6 +65,19 @@ field.opacity = 30
 Graphics.update
 check "background fading in: its sides follow from the first frame", left.visible && left.opacity == 30
 field.opacity = 255
+# Essentials v20/21: the battle's backdrop slides in from the right as it opens
+field.x = 320
+Graphics.update
+check "a background off to the side outside a battle's opening: not extended", !left.visible && !right.visible
+module Yami::Intro; class << self; alias_method :yami_t_opening, :opening?; def opening?; true; end; end; end
+Graphics.update
+check "battle opening, backdrop sliding in: mirrored from its own left edge out to the side",
+      left.visible && left.src_rect.x == 0 && left.src_rect.width == 320 + 106 && left.x == 0 && left.yami_shift == -106
+check "  the right side still from the screen's edge", right.visible && right.src_rect.x == 320 - 106 && right.x == 640 - 106
+field.x = 0
+Graphics.update
+check "slide done: back to the plain edges", left.src_rect.width == 106 && left.x == 0
+module Yami::Intro; class << self; alias_method :opening?, :yami_t_opening; end; end
 Yami::Features::STATE["wide_bg"] = false
 Graphics.update
 check "extended backgrounds off: the sides hidden", !left.visible && !right.visible
