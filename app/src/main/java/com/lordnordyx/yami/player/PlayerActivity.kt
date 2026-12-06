@@ -64,6 +64,10 @@ class PlayerActivity : SDLActivity(), InputManager.InputDeviceListener {
     private var instantText = false
     private var minimap = false
     private var wideUi = true
+    private var yamiMenus = true
+    private var gameMenu: GameMenuView? = null
+    private var lastMenu = ""
+    private var menuCmdN = System.currentTimeMillis()
     private var wideAvailable = false
     private var look = Look.SHARP
     private var stateSlot = 1
@@ -116,6 +120,8 @@ class PlayerActivity : SDLActivity(), InputManager.InputDeviceListener {
         instantText = settings.instantText
         minimap = settings.minimap
         wideUi = settings.wideUi
+        yamiMenus = settings.yamiMenus
+        EngineConfig.menuCmdFile(repo.runtimeDir, g.id).delete()
         wideAvailable = settings.widescreen == com.lordnordyx.yami.data.WidescreenMode.AUTO ||
             settings.widescreen == com.lordnordyx.yami.data.WidescreenMode.PANORAMIC
         look = Look.of(settings)
@@ -182,6 +188,10 @@ class PlayerActivity : SDLActivity(), InputManager.InputDeviceListener {
                 lastStateMsg = msg
                 Toast.makeText(this, msg.substringAfter('|').replaceFirstChar { it.uppercase() }, Toast.LENGTH_SHORT).show()
             }
+            m["menu"]?.takeIf { it != lastMenu }?.let { v ->
+                lastMenu = v
+                onGameMenu(v)
+            }
             turboActive = m["turbo"] == "1"
             touch?.turboActive = turboActive
             // Not only while the info overlay is shown
@@ -237,6 +247,8 @@ class PlayerActivity : SDLActivity(), InputManager.InputDeviceListener {
         }
         info = InfoOverlayView(this, accent).apply { showInfo = settings.showInfo && !optimizeMode }
         root.addView(info, match)
+        gameMenu = GameMenuView(this, accent, repo.settings.value.uiSounds, ::sendMenuCommand)
+        root.addView(gameMenu, match)
         menu = QuickMenuView(this, accent, ::onMenuAction).apply { visibility = View.GONE }
         root.addView(menu, match)
         logView = LogOverlayView(this, accent) { logView?.visibility = View.GONE }.apply { visibility = View.GONE }
@@ -294,6 +306,10 @@ class PlayerActivity : SDLActivity(), InputManager.InputDeviceListener {
         menu?.takeIf { it.visibility == View.VISIBLE }?.let { m ->
             if (m.handleKey(event)) return true
         }
+        // Yami's menu over the game: every button is its
+        gameMenu?.takeIf { it.shown }?.let { gm ->
+            if (gm.handleKey(event)) return true
+        }
         if (mapper.onKey(event)) {
             if (!usingController) onControllerUsed(event.device?.name ?: "Controller", mapper.profileFor(event.device).label)
             return true
@@ -311,6 +327,7 @@ class PlayerActivity : SDLActivity(), InputManager.InputDeviceListener {
     override fun dispatchGenericMotionEvent(ev: MotionEvent): Boolean {
         val m = menu
         if (m != null && m.visibility == View.VISIBLE && m.handleMotion(ev)) return true
+        gameMenu?.takeIf { it.shown }?.let { if (it.handleMotion(ev)) return true }
         if (::mapper.isInitialized && mapper.onMotion(ev)) return true
         return super.dispatchGenericMotionEvent(ev)
     }
@@ -336,6 +353,7 @@ class PlayerActivity : SDLActivity(), InputManager.InputDeviceListener {
         instantText = instantText,
         minimap = minimap,
         wideUi = if (wideAvailable) wideUi else null,
+        yamiMenus = yamiMenus,
         look = look.label,
         slot = stateSlot,
         slotInfo = slotInfo(stateSlot),
@@ -417,6 +435,40 @@ class PlayerActivity : SDLActivity(), InputManager.InputDeviceListener {
         }
     }
 
+    /**
+     * Yami's menus, from the runtime: "open|seq|state.json" (show it),
+     * "busy|seq" (a game screen is up: out of the way), "closed|seq".
+     */
+    private fun onGameMenu(v: String) {
+        val gm = gameMenu ?: return
+        val parts = v.split('|')
+        when (parts.getOrNull(0)) {
+            "open" -> {
+                status?.fast = true
+                val path = parts.getOrNull(2) ?: return
+                Thread {
+                    val st = GameMenu.parse(File(path))
+                    runOnUiThread {
+                        if (st == null) { sendMenuCommand("game_menu"); return@runOnUiThread }
+                        // still open (not closed or busy meanwhile)
+                        if (lastMenu.startsWith("open|")) {
+                            injector.releaseAll()
+                            menu?.visibility = View.GONE
+                            gm.show(st)
+                        }
+                    }
+                }.start()
+            }
+            "busy" -> gm.hide(closed = false)
+            "closed" -> { gm.hide(closed = true); status?.fast = false }
+        }
+    }
+
+    private fun sendMenuCommand(cmd: String) {
+        val g = game ?: return
+        runCatching { EngineConfig.menuCmdFile(repo.runtimeDir, g.id).writeText("${++menuCmdN}|$cmd") }
+    }
+
     /** Switches for the runtime: read by Yami::Features a few times a second. */
     private fun writeControl() {
         val g = game ?: return
@@ -426,6 +478,7 @@ class PlayerActivity : SDLActivity(), InputManager.InputDeviceListener {
                 appendLine("instant_text=$instantText")
                 appendLine("minimap=$minimap")
                 appendLine("wide_ui=$wideUi")
+                appendLine("yami_menus=$yamiMenus")
                 appendLine("look_scaling=${settings.scaling.code}")
                 appendLine("look_integer=${settings.fit == ScreenFit.INTEGER}")
                 appendLine("look_shader=${shader?.absolutePath ?: ""}")
@@ -502,6 +555,16 @@ class PlayerActivity : SDLActivity(), InputManager.InputDeviceListener {
             QuickMenuView.Action.INSTANT_TEXT -> { instantText = !instantText; writeControl() }
             QuickMenuView.Action.MINIMAP -> { minimap = !minimap; writeControl() }
             QuickMenuView.Action.WIDE_UI -> { wideUi = !wideUi; writeControl() }
+            QuickMenuView.Action.YAMI_MENUS -> {
+                yamiMenus = !yamiMenus
+                writeControl()
+                settings = settings.copy(yamiMenus = yamiMenus)
+                game?.let { g ->
+                    if (g.useGlobalSettings) repo.updateSettings { it.copy(defaults = it.defaults.copy(yamiMenus = yamiMenus)) }
+                    else repo.update(g.id) { it.copy(settings = it.settings.copy(yamiMenus = yamiMenus)) }
+                }
+                Toast.makeText(this, if (yamiMenus) "Yami menus on: open the game's menu" else "The game's own menus", Toast.LENGTH_SHORT).show()
+            }
         }
     }
 

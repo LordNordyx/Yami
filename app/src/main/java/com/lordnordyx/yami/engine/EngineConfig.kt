@@ -25,6 +25,8 @@ object EngineConfig {
     fun controlFile(runtimeDir: File, gameId: String) = File(runtimeDir, "control-$gameId.txt")
     /** Written by the runtime when the game starts its own .exe again: relaunch on exit. */
     fun restartFile(runtimeDir: File, gameId: String) = File(runtimeDir, "restart-$gameId.flag")
+    /** The app's answers to Yami's menus ("<n>|<command>"). */
+    fun menuCmdFile(runtimeDir: File, gameId: String) = File(runtimeDir, "menu-cmd-$gameId.txt")
 
 
     const val MARKER = "_yami"
@@ -78,6 +80,8 @@ object EngineConfig {
             appendLine("battle_intro_style=${s.introStyle.name.lowercase()}")
             appendLine("menu_sides=${s.menuSides.name.lowercase()}")
             appendLine("shiny_odds=${s.shinyOdds}")
+            appendLine("yami_menus=${s.yamiMenus}")
+            appendLine("menu_cmd_file=${menuCmdFile(runtime.dir, game.id).absolutePath}")
             appendLine("control_file=${controlFile(runtime.dir, game.id).absolutePath}")
             appendLine("restart_file=${restartFile(runtime.dir, game.id).absolutePath}")
             appendLine("redirect_saves=${s.redirectSaves && !game.inPlace}")
@@ -188,7 +192,7 @@ object EngineConfig {
 
         // Ruby 1.8 compatibility (scripts written for RMXP's Ruby) and Win32API
         // emulation (older Essentials calls Windows DLLs at load).
-        val pre = mutableListOf(rt.script("yami_runtime.rb"), rt.script("yami_ruby18.rb"), rt.script("yami_win32.rb"))
+        val pre = mutableListOf(rt.script("yami_runtime.rb"), rt.script("yami_ruby18.rb"), rt.script("yami_win32.rb"), rt.script("yami_menus.rb"))
         if (optimizeMode) pre += rt.script("yami_optimizer.rb")
         m["preloadScript"] = JsonArray(pre.map { JsonPrimitive(it.absolutePath) })
         return m

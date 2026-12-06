@@ -63,6 +63,11 @@ echo "== 16:9 menus"
 echo "== battle intros"
 ( LC_ALL=C.UTF-8 ruby "$HERE/ruby/battle_intro.rb" 2>/dev/null | grep -v '^\[yami' )
 
+for v in v21 v17 rmxp; do
+  echo "== Yami menus: $v"
+  ( LC_ALL=C.UTF-8 ruby "$HERE/ruby/menus.rb" $v 2>/dev/null | grep -v '^\[yami' )
+done
+
 echo "== loop watch"
 ( LC_ALL=C.UTF-8 timeout 60 ruby "$HERE/ruby/loop_watch.rb" 2>/dev/null | grep -v '^\[yami' )
 

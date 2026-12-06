@@ -104,6 +104,10 @@ fun ColumnScope.SettingsCategoryContent(vm: LibraryViewModel, cat: SettingsCateg
                     ChoiceRow("Menu sides", s.menuSides, MenuSides.entries, { it.label }, describe = { it.blurb }) { v -> onChange { it.copy(menuSides = v) } }
                 }
             }
+            Section("Menus") {
+                SwitchRow("Yami menus", s.yamiMenus,
+                    "The game's pause menu, party, bag and PC boxes shown by Yami: one look for every game, made for the wide screen and controllers. Its own screens stay a button away") { v -> onChange { it.copy(yamiMenus = v) } }
+            }
             Section("Battles") {
                 ChoiceRow("Battle transitions", s.battleIntro, BattleIntro.entries, { it.label }, s.battleIntro.blurb,
                     describe = { it.blurb }) { v -> onChange { it.copy(battleIntro = v) } }

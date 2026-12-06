@@ -2617,6 +2617,7 @@ module Yami
       "minimap" => Yami.flag("minimap"),
       "wide_ui" => Yami.cfg("wide_ui", "true") == "true",
       "wide_bg" => Yami.cfg("wide_bg", "true") == "true",
+      "yami_menus" => Yami.cfg("yami_menus", "true") == "true",
     }
     LOOK_KEYS = %w[look_scaling look_integer look_shader look_intensity].freeze
     @raw = nil

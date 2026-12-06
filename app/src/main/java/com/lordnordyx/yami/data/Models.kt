@@ -136,6 +136,8 @@ data class GameSettings(
     /** Battle start/end animation: Yami's own or the game's. */
     val battleIntro: BattleIntro = BattleIntro.YAMI,
     val introStyle: IntroStyle = IntroStyle.SHATTER,
+    /** Yami's own pause menu, party, bag and PC over the game (Essentials, RPG Maker XP), built from the game's data. */
+    val yamiMenus: Boolean = true,
     /** What fills the sides of 4:3 menus in panoramic mode. */
     val menuSides: MenuSides = MenuSides.ART,
     /** Shiny odds for new Pokémon: 0 = the game's own, else 1 in N (512, 256, 128). */
