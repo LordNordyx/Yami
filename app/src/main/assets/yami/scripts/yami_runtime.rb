@@ -3992,7 +3992,7 @@ end
 #    with an opening iris / bars.
 module Yami
   module Intro
-    STYLES = %w[shatter slice vortex pixels iris].freeze
+    STYLES = %w[swirl shatter slice vortex pixels iris].freeze
     FULL_METHODS = %i[pbBattleAnimation].freeze
     @state = nil        # nil | :intro | :hidden | :exit
     @warp = 0.0         # seconds the game's clocks are ahead (hidden frames)
@@ -4185,13 +4185,14 @@ module Yami
           animate_cover
           if @fade
             @fade += 1
-            if @fade >= 6 || !@cover
+            if @fade >= frames(0.3) || !@cover
               cover_off
               @state = :battle
               Yami::Recorder.mark("cover gone: the battle is visible")
               report_timing
             else
-              cover_opacity(1 - @fade / 6.0)
+              f = 1 - @fade / frames(0.3).to_f
+              cover_opacity(f)
             end
           else
             # every layer of the background (sky, ground, platforms...) in
@@ -4336,15 +4337,22 @@ module Yami
         @cover.bitmap.fill_rect(0, 0, 8, 8, Color.new(0, 0, 0))
         @cover.zoom_x = screen_w / 8.0 + 1
         @cover.zoom_y = screen_h / 8.0 + 1
-        @swirl = []
-        @swirl_t0 = now
+        @swirl_t0 ||= now   # carries on from the intro's swirl, without a jump
         @last_draw = nil
         @cover_alpha = 1.0
+        @swirl = swirl_sprites(@cover_vp, 1)
+        animate_cover
+      rescue StandardError => e
+        Yami.log_once("swirl", "battle start swirl: #{e.class}: #{e.message}")
+      end
+
+      # the swirl: a bright one and a faint, bigger one turning the other way
+      def swirl_sprites(vp, z0)
         b = swirl_bitmap
-        return unless b
+        return [] unless b
         z = screen_h / 360.0
-        [[1.0, 255], [1.9, 70]].each_with_index do |(zoom, op), i|
-          sp = Sprite.new(@cover_vp)
+        [[1.0, 255], [1.9, 70]].each_with_index.map do |(zoom, op), i|
+          sp = Sprite.new(vp)
           sp.bitmap = b
           sp.ox = b.width / 2
           sp.oy = b.height / 2
@@ -4352,12 +4360,24 @@ module Yami
           sp.y = screen_h / 2
           sp.zoom_x = sp.zoom_y = z * zoom
           sp.opacity = 0
-          sp.z = 1 + i
+          sp.z = z0 + i
           sp.instance_variable_set(:@yami_op, op)
-          @swirl << sp
+          sp.instance_variable_set(:@yami_z, z * zoom)
+          sp
         end
-      rescue StandardError => e
-        Yami.log_once("swirl", "battle start swirl: #{e.class}: #{e.message}")
+      end
+
+      # size: 1 = full; alpha: 0..1; the angle follows the clock from the
+      # swirl's start, so every stage of it turns as one
+      def turn_swirl(sprites, size, alpha)
+        t = now - (@swirl_t0 || now)
+        sprites.each_with_index do |sp, i|
+          next if sp.disposed?
+          sp.angle = i.zero? ? -t * 200 : t * 70
+          pulse = 1 + 0.05 * Math.sin(t * 5 + i)
+          sp.zoom_x = sp.zoom_y = sp.instance_variable_get(:@yami_z) * pulse * size
+          sp.opacity = sp.instance_variable_get(:@yami_op) * alpha
+        end
       end
 
       # four arms of square "pixels", bright at the heart, fading outwards
@@ -4391,14 +4411,9 @@ module Yami
         return unless @swirl && !@swirl.empty?
         t = now - (@swirl_t0 || now)
         fade_in = [t / 0.35, 1.0].min
-        @swirl.each_with_index do |sp, i|
-          next if sp.disposed?
-          sp.angle = i.zero? ? -t * 200 : t * 70
-          pulse = 1 + 0.05 * Math.sin(t * 5 + i)
-          base = sp.instance_variable_get(:@yami_z) || (sp.instance_variable_set(:@yami_z, sp.zoom_x); sp.zoom_x)
-          sp.zoom_x = sp.zoom_y = base * pulse
-          sp.opacity = sp.instance_variable_get(:@yami_op) * fade_in * (@cover_alpha || 1.0)
-        end
+        a = @cover_alpha || 1.0
+        # as the cover goes the swirl opens out past the screen's edges
+        turn_swirl(@swirl, 1 + (1 - a) * 3.0, fade_in * a)
       rescue StandardError
         nil
       end
@@ -4415,6 +4430,7 @@ module Yami
         @cover&.dispose
         (@swirl || []).each { |sp| sp.dispose unless sp.disposed? }
         @swirl = []
+        @swirl_t0 = nil
         @cover_vp.dispose unless @cover_vp.disposed?
         @cover_vp = @cover = nil
       end
@@ -4474,8 +4490,8 @@ module Yami
       def play_intro
         snap = @snap
         return unless snap
-        style = Yami.cfg("battle_intro_style", "shatter")
-        style = "shatter" unless STYLES.include?(style)
+        style = Yami.cfg("battle_intro_style", "swirl")
+        style = "swirl" unless STYLES.include?(style)
         vp = stage
         bg = black(vp, 0)
         pic = Sprite.new(vp); pic.bitmap = snap; pic.z = 10
@@ -4486,6 +4502,52 @@ module Yami
         vp.dispose
       rescue StandardError => e
         Yami.log_once("intro_play", "battle intro: #{e.class}: #{e.message} at #{e.backtrace&.first}")
+      end
+
+      # The map is pulled into a whirlpool: its tiles circle the middle,
+      # faster near it, shrinking and fading, while the swirl of light grows
+      # out of the centre - the same swirl that then keeps turning while the
+      # battle loads, and opens up to show it
+      def intro_swirl(vp, snap, pic)
+        @swirl_t0 = now
+        cols = 16; rows = 9
+        tw = (snap.width.to_f / cols).ceil; th = (snap.height.to_f / rows).ceil
+        sx = screen_w.to_f / snap.width; sy = screen_h.to_f / snap.height
+        cx = screen_w / 2.0; cy = screen_h / 2.0
+        tiles = []
+        rows.times do |r|
+          cols.times do |c|
+            t = Sprite.new(vp)
+            t.bitmap = snap
+            t.src_rect.set(c * tw, r * th, tw, th)
+            t.ox = tw / 2; t.oy = th / 2
+            x0 = (c * tw + tw / 2.0) * sx; y0 = (r * th + th / 2.0) * sy
+            r0 = Math.hypot(x0 - cx, y0 - cy)
+            tiles << [t, r0, Math.atan2(y0 - cy, x0 - cx), 1 + 140.0 / (r0 + 70)]
+            t.zoom_x = sx; t.zoom_y = sy; t.z = 20
+            t.x = x0; t.y = y0
+          end
+        end
+        pic.visible = false
+        sw = swirl_sprites(vp, 30)
+        n = frames(0.75)
+        n.times do |i|
+          t = (i + 1).to_f / n
+          k = t**1.7
+          tiles.each do |s, r0, a0, spin|
+            a = a0 + k * Math::PI * 2.4 * spin
+            r = r0 * (1 - k)
+            s.x = cx + r * Math.cos(a)
+            s.y = cy + r * Math.sin(a)
+            s.angle = -k * 300 * spin
+            s.zoom_x = sx * (1 - 0.75 * k); s.zoom_y = sy * (1 - 0.75 * k)
+            s.opacity = 255 * (1 - k**1.5)
+          end
+          turn_swirl(sw, 0.25 + 0.75 * t, t)
+          frame
+        end
+        tiles.each { |s, *| s.dispose }
+        sw.each(&:dispose)
       end
 
       # the map breaks into tiles that fly apart, spin and fall away

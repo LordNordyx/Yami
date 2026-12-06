@@ -30,7 +30,7 @@ enum class Look(val label: String, val blurb: String, val fit: ScreenFit?, val s
 
 @Serializable
 enum class BattleIntro(val label: String, val blurb: String) {
-    YAMI("Yami's", "The screen shatters into squares; the map is revealed on the way back. Quick, the same in every game"),
+    YAMI("Yami's", "The map is pulled into a swirl that keeps turning until the battle opens out of it. The same in every game"),
     GAME("The game's own", "Each game's own transition (drawn across the whole wide screen)"),
 }
 

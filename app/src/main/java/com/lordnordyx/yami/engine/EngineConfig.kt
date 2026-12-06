@@ -77,7 +77,7 @@ object EngineConfig {
             appendLine("wide_ui=${s.wideUi}")
             appendLine("wide_bg=${s.wideBackgrounds}")
             appendLine("battle_intro=${s.battleIntro.name.lowercase()}")
-            appendLine("battle_intro_style=${s.introStyle.name.lowercase()}")
+            // one battle intro: the swirl (from the encounter until the battle shows)
             appendLine("menu_sides=${s.menuSides.name.lowercase()}")
             appendLine("shiny_odds=${s.shinyOdds}")
             appendLine("yami_menus=${s.yamiMenus}")
