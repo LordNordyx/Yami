@@ -46,8 +46,7 @@ check "blurred sides painted behind the UI", Graphics.ambient && Graphics.ambien
 field = Sprite.new(bvp); field.bitmap = Bitmap.new("Graphics/Battlebacks/field"); field.src_rect = Rect.new(0, 0, 640, 480)
 field.opacity = 255; field.z = 0
 Graphics.update
-ext = ObjectSpace.each_object(Sprite).select { |o| o.instance_variable_get(:@yami_ext) && o.visible }
-left = ext.find { |o| (o.yami_shift || 0) < 0 }; right = ext.find { |o| (o.yami_shift || 0) > 0 }
+left, right = Yami::Wide::Spread.instance_variable_get(:@ext)[field]&.sort_by { |o| o.yami_shift || 0 }
 check "background extended into both sides", left && right && left.bitmap.equal?(field.bitmap) && right.bitmap.equal?(field.bitmap)
 check "  left: the background's left edge, mirrored, drawn in the left side",
       left && left.mirror && left.src_rect.x == 0 && left.src_rect.width == 106 && left.x == 0 && left.yami_shift == -106
