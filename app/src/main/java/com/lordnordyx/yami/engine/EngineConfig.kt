@@ -56,6 +56,7 @@ object EngineConfig {
         cfg.writeText(buildString {
             appendLine("game_id=${game.id}")
             appendLine("rgss=${if (s.rgssVersionOverride in 1..3) s.rgssVersionOverride else game.rgssVersion}")
+            appendLine("ruby=${if (modernRuby(File(game.path))) "modern" else "legacy"}")
             appendLine("mode=${if (optimizeMode) "optimize" else "play"}")
             appendLine("widescreen=${if (optimizeMode) "off" else s.widescreen.name.lowercase()}")
             appendLine("ratio=$ratio")
@@ -73,6 +74,8 @@ object EngineConfig {
             appendLine("minimap=${s.minimap}")
             appendLine("wide_ui=${s.wideUi}")
             appendLine("wide_bg=${s.wideBackgrounds}")
+            appendLine("battle_intro=${s.battleIntro.name.lowercase()}")
+            appendLine("battle_intro_style=${s.introStyle.name.lowercase()}")
             appendLine("menu_sides=${s.menuSides.name.lowercase()}")
             appendLine("shiny_odds=${s.shinyOdds}")
             appendLine("control_file=${controlFile(runtime.dir, game.id).absolutePath}")
@@ -189,6 +192,22 @@ object EngineConfig {
         if (optimizeMode) pre += rt.script("yami_optimizer.rb")
         m["preloadScript"] = JsonArray(pre.map { JsonPrimitive(it.absolutePath) })
         return m
+    }
+
+    /**
+     * Was the game written for modern Ruby (Essentials v19+, Reborn-family,
+     * Infinite Fusion: they ship for mkxp-z) or for RPG Maker's own Ruby 1.8?
+     * mkxp-z games carry their Ruby runtime (x64-msvcrt-ruby3xx.dll) and a
+     * developer mkxp.json; classic ones carry RGSS10xE.dll (or nothing). The
+     * Ruby 1.8 compatibility layer is only for the classic ones.
+     */
+    fun modernRuby(dir: File): Boolean {
+        val names = (dir.list() ?: emptyArray()).map { it.lowercase() }
+        val rgssDll = names.any { it.matches(Regex("rgss\\d+[a-z]?\\.dll")) }
+        val rubyDll = names.any { it.matches(Regex(".*ruby[23]\\d*\\.dll")) }
+        val devJson = "mkxp.json.original" in names ||
+            ("mkxp.json" in names && runCatching { !File(dir, "mkxp.json").readText().contains("\"$MARKER\"") }.getOrDefault(false))
+        return !rgssDll && (rubyDll || devJson)
     }
 
     private val lenientJson = Json { isLenient = true; ignoreUnknownKeys = true }

@@ -20,6 +20,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.graphics.vector.ImageVector
 import com.lordnordyx.yami.data.AspectPreset
+import com.lordnordyx.yami.data.BattleIntro
+import com.lordnordyx.yami.data.IntroStyle
 import com.lordnordyx.yami.data.ControllerProfile
 import com.lordnordyx.yami.data.GameSettings
 import com.lordnordyx.yami.data.Look
@@ -102,6 +104,13 @@ fun ColumnScope.SettingsCategoryContent(vm: LibraryViewModel, cat: SettingsCateg
                         "Battle and menu backgrounds carry on into the sides as a mirror image of their edges, instead of a blur") { v -> onChange { it.copy(wideBackgrounds = v) } }
                     ChoiceRow("Menu sides", s.menuSides, MenuSides.entries, { it.label }, describe = { it.blurb }) { v -> onChange { it.copy(menuSides = v) } }
                 }
+            }
+            Section("Battles") {
+                ChoiceRow("Battle transitions", s.battleIntro, BattleIntro.entries, { it.label }, s.battleIntro.blurb,
+                    describe = { it.blurb }) { v -> onChange { it.copy(battleIntro = v) } }
+                if (s.battleIntro == BattleIntro.YAMI)
+                    ChoiceRow("Intro style", s.introStyle, IntroStyle.entries, { it.label }) { v -> onChange { it.copy(introStyle = v) } }
+                SectionNote("Pokémon Essentials games (any version). Others keep their own.")
             }
             var fine by rememberSaveable { mutableStateOf(look == Look.CUSTOM) }
             Section(null) {

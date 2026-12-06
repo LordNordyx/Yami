@@ -146,6 +146,47 @@ module Yami
       install_proc18
       install_char_compare
       install_getc18
+      install_text18
+    end
+
+    # More 1.8 habits older Essentials games (Insurgence, Uranium and other
+    # v13-v17 games) rely on:
+    #  - String#to_a was its lines;
+    #  - Array#to_s joined the items ("12", not "[1, 2]") - text built as
+    #    "#{list}" or list.to_s showed brackets and quotes. Only for the
+    #    game's own code; Ruby's and Yami's keep the modern form;
+    #  - Iconv (1.8's text-encoding library), used by some message and
+    #    name-entry scripts: a small stand-in on top of String#encode.
+    def self.install_text18
+      unless String.instance_method(:to_a).owner == String
+        String.send(:define_method, :to_a) { lines }
+      end
+      unless Array.ancestors.include?(ArrayToS18)
+        Array.prepend(ArrayToS18)
+      end
+      unless defined?(::Iconv)
+        iconv = Class.new do
+          class << self
+            def conv(to, from, str)
+              str.to_s.dup.force_encoding(norm(from)).encode(norm(to), invalid: :replace, undef: :replace, replace: "?")
+            end
+            def iconv(to, from, *strs); strs.map { |x| conv(to, from, x) }; end
+            def norm(e); e.to_s.sub(/\/\/.*\z/, "").sub(/\Autf8\z/i, "UTF-8"); end
+          end
+          def initialize(to, from); @to = to; @from = from; end
+          def iconv(str); str.nil? ? "" : self.class.conv(@to, @from, str); end
+          def close; end
+        end
+        Object.const_set(:Iconv, iconv)
+        Object.const_set(:IconvIllegalSequence, Class.new(StandardError)) unless defined?(::IconvIllegalSequence)
+      end
+    end
+
+    module ArrayToS18
+      def to_s
+        loc = caller_locations(1, 1)&.first
+        Yami::Ruby18.game_caller?(loc) ? join : super
+      end
     end
 
     # Ruby 1.8's getc returned the byte as an Integer; since 1.9 it is a
@@ -320,7 +361,22 @@ module Yami
   end
 end
 
-Yami::Ruby18.install_core_shims if Yami::Ruby18.rgss <= 2
+# Only for games written for RPG Maker's Ruby 1.8: Essentials v19+, the
+# Reborn family and Infinite Fusion are written for modern Ruby (they ship
+# for mkxp-z), and some of these shims would change what they expect.
+module Yami
+  module Ruby18
+    def self.legacy?
+      r = (defined?(Yami) && Yami.respond_to?(:cfg)) ? Yami.cfg("ruby").to_s : ""
+      r != "modern"
+    end
+  end
+end
+if Yami::Ruby18.rgss <= 2 && Yami::Ruby18.legacy?
+  Yami::Ruby18.install_core_shims
+elsif Yami::Ruby18.rgss <= 2
+  Yami::Ruby18.log("modern-Ruby game (ships for mkxp-z): Ruby 1.8 compatibility layer off")
+end
 
 unless defined?(Fixnum)
   Fixnum = Integer

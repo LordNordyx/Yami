@@ -36,6 +36,10 @@ eval(<<~S, TOPLEVEL_BINDING, "050_Compiler.rb", 1)
 S
 check "1.8 getc gives bytes to game code (Essentials dex data: growth rate)", $si == 3 && $fg == 4 &&
       eval('File.open(File.join(Dir.tmpdir, "yami_getc.bin"), "rb") { |f| f.getc }', binding, "/usr/lib/ruby/lib.rb", 1) == "\x04"
+check "1.8 text: Array#to_s joins in game code, modern elsewhere, String#to_a, Iconv",
+      eval('"#{[1, 2]}" + [3, 4].to_s', TOPLEVEL_BINDING, "070_Messages.rb", 1) == "1234" &&
+      eval('[1, 2].to_s', TOPLEVEL_BINDING, "/usr/lib/ruby/x.rb", 1) == "[1, 2]" &&
+      "a\nb".to_a == ["a\n", "b"] && Iconv.conv("UTF-8", "ISO-8859-1", "caf\xE9".b) == "café"
 logged = []
 Yami.singleton_class.send(:define_method, :log) { |m| logged << m.to_s }
 begin

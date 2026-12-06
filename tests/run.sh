@@ -60,6 +60,9 @@ echo "== 60 FPS waits"
 echo "== 16:9 menus"
 ( LC_ALL=C.UTF-8 ruby "$HERE/ruby/wide_ui.rb" 2>/dev/null | grep -v '^\[yami' )
 
+echo "== battle intros"
+( LC_ALL=C.UTF-8 ruby "$HERE/ruby/battle_intro.rb" 2>/dev/null | grep -v '^\[yami' )
+
 echo "== loop watch"
 ( LC_ALL=C.UTF-8 timeout 60 ruby "$HERE/ruby/loop_watch.rb" 2>/dev/null | grep -v '^\[yami' )
 

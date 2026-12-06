@@ -1,0 +1,60 @@
+# Battle intros: Yami's own replace the game's (hidden, fast-forwarded);
+# the battle itself draws normally; the way back is Yami's too.
+require_relative "es_stubs"
+require "tmpdir"
+SCRIPTS = File.expand_path("../../app/src/main/assets/yami/scripts", __dir__)
+$fails = 0
+def check(name, cond); puts "#{cond ? 'PASS' : 'FAIL'} #{name}"; $fails += 1 unless cond; end
+work = Dir.mktmpdir("yami-intro")
+File.write(File.join(work, "y.cfg"), "mode=play\nrgss=1\nwidescreen=off\nsave_dir=#{work}\n")
+ENV["YAMI_CFG"] = File.join(work, "y.cfg")
+Dir.chdir(work)
+%w[yami_runtime.rb yami_ruby18.rb yami_win32.rb].each { |f| load File.join(SCRIPTS, f) }
+class Tone; def set(*); end; end
+class Sprite; def tone; @tone ||= Tone.new; end; end unless Sprite.method_defined?(:tone)
+module Graphics
+  class << self
+    alias_method :stub_draw, :yami_update
+    def yami_update(*); $draws += 1; stub_draw; end
+    def yami_native_snap(*); Bitmap.new(640, 480); end
+  end
+end
+$draws = 0
+eval(<<~RB, TOPLEVEL_BINDING, "100:PField_Field")
+  def pbBattleAnimation(bgm = nil)
+    $log << :bgm
+    40.times { Graphics.update }          # the game's own intro: 40 frames
+    yield if block_given?
+    30.times { Graphics.update }          # its way back: 30 frames
+    $log << :back
+  end
+RB
+def battle
+  $log = []
+  pbBattleAnimation do
+    $log << :battle
+    before = $draws
+    10.times { Graphics.update }
+    $battle_draws = $draws - before
+    $cover_in_battle = Yami::Intro.instance_variable_get(:@cover_vp)
+  end
+end
+61.times { Graphics.update }   # scripts loaded: the transition gets wrapped
+$scene = Object.new
+Yami::Intro.wrap!
+Yami::Intro::STYLES.each do |style|
+  Yami::CFG["battle_intro_style"] = style
+  $draws = 0
+  battle
+  check "#{style}: the game's own steps still happen (music, battle, return)", $log == %i[bgm battle back]
+  check "#{style}: the battle draws every frame, uncovered", $battle_draws == 10 && $cover_in_battle.nil?
+  check "#{style}: Yami's intro and outro were drawn", $draws > 20
+  check "#{style}: the game's hidden frames were mostly skipped", $draws - 10 < 40 + 30 + 60
+  check "#{style}: nothing left on screen", Yami::Intro.instance_variable_get(:@cover_vp).nil? &&
+        Yami::Intro.instance_variable_get(:@state).nil?
+end
+Yami::CFG["battle_intro"] = "game"
+$draws = 0
+battle
+check "Battle intro: game's own - every frame of it drawn", $log == %i[bgm battle back] && $draws == 40 + 10 + 30
+exit($fails.zero? ? 0 : 1)

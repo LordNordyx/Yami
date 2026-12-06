@@ -69,6 +69,16 @@ Yami::Features::STATE["wide_bg"] = true
 field.dispose
 Graphics.update
 check "background gone: its sides gone too", left.disposed? && right.disposed?
+# Elite Battle System (Xenoverse): the battle in a viewport shorter than the
+# screen, its background a drawn canvas, zoomed and panned by the camera
+ebs_vp = Viewport.new(0, 0, 640, 360)
+ebs_bg = sprite.(ebs_vp, 0, 0, 900, 400); ebs_bg.zoom_x = 1.2; ebs_bg.zoom_y = 1.2; ebs_bg.ox = 80
+ebs_foe = sprite.(ebs_vp, 440, 80, 96, 96)
+Graphics.update
+check "EBS: battlers in a shorter battle viewport still spread", (ebs_foe.yami_shift || 0) > 0
+check "EBS: its drawn, zoomed, panned background extended",
+      Yami::Wide::Spread.instance_variable_get(:@ext)[ebs_bg]&.all?(&:visible)
+[ebs_bg, ebs_foe].each(&:dispose); ebs_vp.dispose
 # drawn layers: a battle intro's solid black bar is extended, a see-through text canvas is not
 class Bitmap
   def get_pixel(x, y); Color.new(0, 0, 0, @solid ? 255 : 0); end

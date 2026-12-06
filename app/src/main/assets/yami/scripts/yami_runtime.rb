@@ -209,6 +209,7 @@ end
 class << Graphics
   alias_method :yami_update, :update
   def update(*args)
+    return if defined?(Yami::Intro) && Yami::Intro.intercept_update
     Yami.tick
     t = Process.clock_gettime(Process::CLOCK_MONOTONIC)
     r = yami_update(*args)
@@ -1723,7 +1724,7 @@ if Yami::Wide.on?
   Graphics.resize_screen(Graphics.yami_width, Graphics.height)
   Yami.on_tick { Yami::Wide.claim!; Yami::Wide.center_pictures!; Yami::Wide::Curtains.sync; Yami::Wide::Layers.sync }
   # map overlay classes, as soon as they exist (one constant lookup per frame)
-  Yami.on_tick { Yami::Wide.wrap_render_classes!; Yami::Wide.wrap_full_methods! }
+  Yami.on_tick { Yami::Wide.wrap_render_classes! }
 
   # --- full-screen viewports ----------------------------------------------------
   module Yami::Wide
@@ -2023,6 +2024,18 @@ if Yami::Wide.on?
         @engine
       end
 
+      # a viewport whose parts are laid out one by one: full-screen ones, and
+      # any that spans the width (Elite Battle System's battle viewport is
+      # shorter than the screen, the message area below it)
+      def wide_vp?(vp)
+        return true if vp.instance_variable_get(:@yami_full)
+        bw = Yami::Wide.base[0]
+        r = vp.rect
+        r.width >= bw * 0.95 && r.x.abs <= bw * 0.03
+      rescue StandardError
+        false
+      end
+
       def active?
         @active
       end
@@ -2043,7 +2056,7 @@ if Yami::Wide.on?
         vp = (o.viewport rescue nil)
         if vp
           return nil if vp.instance_variable_get(:@yami_unclip) || !(vp.visible rescue true)
-          return nil unless vp.instance_variable_get(:@yami_full) # inside a smaller viewport: moves with it
+          return nil unless wide_vp?(vp) # inside a smaller viewport: moves with it
           vx = vp.rect.x - vp.ox
         end
         if o.is_a?(Window)
@@ -2096,7 +2109,7 @@ if Yami::Wide.on?
         return false if o.instance_variable_get(:@yami_ext) || o.instance_variable_get(:@yami_unclip)
         return false unless (o.visible rescue false)
         vp = (o.viewport rescue nil)
-        return false unless vp && vp.instance_variable_get(:@yami_full) && (vp.visible rescue true)
+        return false unless vp && wide_vp?(vp) && (vp.visible rescue true)
         b = (o.bitmap rescue nil)
         return false unless b && !b.disposed?
         file = b.instance_variable_get(:@yami_file)
@@ -2110,7 +2123,9 @@ if Yami::Wide.on?
         left = o.x - o.ox * zx
         return false unless left <= 2 && left + sr.width * zx >= bw - 2
         h = sr.height * o.zoom_y.to_f.abs
-        return h >= bh * 0.5 if file
+        # fills most of its viewport's height (a battle viewport can be shorter than the screen)
+        vh = (vp.rect.height rescue bh)
+        return h >= [bh * 0.5, vh * 0.8].min if file
         # drawn, not loaded (a battle intro's black bars, a solid panel): only
         # when solid at both edges - never a see-through text canvas
         h >= bh * 0.15 && opaque_edges?(b, sr, left, zx, bw)
@@ -2227,7 +2242,7 @@ if Yami::Wide.on?
           vx = 0
           vp = (o.viewport rescue nil)
           if vp
-            next if vp.instance_variable_get(:@yami_unclip) || !vp.instance_variable_get(:@yami_full)
+            next if vp.instance_variable_get(:@yami_unclip) || !wide_vp?(vp)
             vx = vp.rect.x - vp.ox
           end
           w = o.width.to_i; h = o.height.to_i
@@ -3837,3 +3852,382 @@ at_exit do
     (IO.write(f, note) if f && !f.empty?) rescue nil
   end
 end
+
+# =============================================================================
+#  Battle intros and outros: Yami's own, the same in every game
+# =============================================================================
+# Every Essentials version starts a battle with pbBattleAnimation: it snaps
+# the screen, plays a transition, then runs the battle inside its block, and
+# afterwards fades back to the map. Yami wraps it (and again if a game or a
+# plugin redefines it) to:
+#  - give the transition the whole screen (wide modes: real width, full
+#    snapshot) - while the battle inside keeps its own layout;
+#  - with "Battle intro: Yami" (default), play one of its own full-screen
+#    intros instead: a double flash, then the map shatters, slices apart,
+#    spins away, dissolves into pixels or closes in an iris, ending black.
+#    The game's own animation still runs (its music and state changes
+#    happen as written) but hidden behind black and fast-forwarded: its
+#    frames are not drawn or waited for. When the battle begins the cover
+#    lifts and the battle fades in as the game made it. After the battle,
+#    the game's way back is hidden the same way and Yami reveals the map
+#    with an opening iris / bars.
+module Yami
+  module Intro
+    STYLES = %w[shatter slice vortex pixels iris].freeze
+    FULL_METHODS = %i[pbBattleAnimation].freeze
+    @state = nil        # nil | :intro | :hidden | :exit
+    @skips = 0
+    @check = 0
+
+    class << self
+      def mode; Yami.cfg("battle_intro", "yami"); end
+      def yami?; mode == "yami"; end
+
+      def wide?
+        defined?(Yami::Wide) && Yami::Wide.respond_to?(:full_depth=) && Yami::Wide.panoramic?
+      end
+
+      def screen_w; Graphics.respond_to?(:yami_width) ? Graphics.yami_width : Graphics.width; end
+      def screen_h; Graphics.respond_to?(:yami_height) ? Graphics.yami_height : Graphics.height; end
+      def frames(sec); (sec * [Graphics.frame_rate.to_i, 20].max).round; end
+
+      # ---- wrapping -----------------------------------------------------------
+      def wrap!
+        return if (@check -= 1) > 0
+        @check = 60
+        FULL_METHODS.each do |n|
+          next unless Object.private_method_defined?(n) || Object.method_defined?(n)
+          orig = Object.instance_method(n)
+          next if orig.source_location.to_a.first.to_s.include?("yami_")
+          priv = Object.private_method_defined?(n)
+          Object.send(:define_method, n) do |*a, &blk|
+            Yami::Intro.around(self, orig, a, blk)
+          end
+          Object.send(:private, n) if priv
+          Yami.log("battle transition #{n}: #{Yami::Intro.yami? ? "Yami's intros" : "the game's own"}" \
+                   "#{Yami::Intro.wide? ? ", whole screen" : ""}")
+        end
+      end
+
+      def around(obj, orig, args, blk)
+        return orig.bind(obj).call(*args, &blk) if @state # nested: leave it alone
+        wide = wide?
+        Yami::Wide.full_depth += 1 if wide
+        own = yami?
+        snap = own ? snapshot : nil
+        @state = :intro if own && snap
+        inner = blk && proc do |*x|
+          finish_intro
+          r = wide ? Yami::Wide.suspend_full { blk.call(*x) } : blk.call(*x)
+          start_exit if own
+          r
+        end
+        begin
+          @snap = snap
+          orig.bind(obj).call(*args, &inner)
+        ensure
+          Yami::Wide.full_depth -= 1 if wide
+          finish_exit
+          finish_intro
+          @state = nil
+        end
+      end
+
+      def snapshot
+        b = Graphics.respond_to?(:yami_native_snap) ? Graphics.yami_native_snap : Graphics.snap_to_bitmap
+        b
+      rescue StandardError => e
+        Yami.log_once("intro_snap", "battle intro: no snapshot (#{e.class}): the game's own")
+        nil
+      end
+
+      # ---- Graphics.update while the game's own transition runs ----------------
+      # true = this update is handled here (the caller returns at once)
+      def intercept_update
+        return false unless @state
+        case @state
+        when :intro
+          @state = :busy
+          play_intro
+          cover_on
+          @state = :hidden
+          @skips = 0
+          true
+        when :hidden, :exit_hidden
+          # the game's own frames: not drawn, not waited for - but every 8th
+          # one goes through, so the frame counter and the window keep moving
+          @skips += 1
+          if @skips % 8 == 0 || @skips > 900
+            Yami.tick
+            Graphics.yami_update
+          end
+          true
+        else
+          false
+        end
+      end
+
+      def finish_intro
+        return unless @state == :hidden || @state == :intro || @state == :busy
+        cover_off
+        @snap&.dispose unless @snap&.disposed?
+        @snap = nil
+        @state = :battle
+      end
+
+      def start_exit
+        return unless @state == :battle
+        cover_on
+        @state = :exit_hidden
+        @skips = 0
+      end
+
+      def finish_exit
+        return unless @state == :exit_hidden
+        @state = :busy
+        # the map as the game left it, under the cover
+        @cover_vp.visible = false if @cover_vp
+        shot = snapshot
+        @cover_vp.visible = true if @cover_vp
+        play_outro(shot) if shot
+        shot&.dispose
+        cover_off
+        @state = nil
+      end
+
+      # ---- drawing helpers ------------------------------------------------------
+      def stage
+        w = screen_w; h = screen_h
+        v = Viewport.allocate
+        if v.respond_to?(:yami_vp_init, true) then v.send(:yami_vp_init, 0, 0, w, h)
+        else v.send(:initialize, 0, 0, w, h)
+        end
+        Yami::Wide::Layers.unclip(v) if defined?(Yami::Wide::Layers)
+        v.z = 999_999
+        v
+      end
+
+      def cover_on
+        return if @cover_vp && !@cover_vp.disposed?
+        @cover_vp = stage
+        @cover = Sprite.new(@cover_vp)
+        @cover.bitmap = Bitmap.new(8, 8)
+        @cover.bitmap.fill_rect(0, 0, 8, 8, Color.new(0, 0, 0))
+        @cover.zoom_x = screen_w / 8.0 + 1
+        @cover.zoom_y = screen_h / 8.0 + 1
+      end
+
+      def cover_off
+        return unless @cover_vp
+        @cover&.bitmap&.dispose
+        @cover&.dispose
+        @cover_vp.dispose unless @cover_vp.disposed?
+        @cover_vp = @cover = nil
+      end
+
+      def frame
+        Yami.tick
+        Graphics.yami_update
+      end
+
+      def flash(vp, times = 2)
+        w = Sprite.new(vp)
+        w.bitmap = Bitmap.new(8, 8)
+        w.bitmap.fill_rect(0, 0, 8, 8, Color.new(255, 255, 255))
+        w.zoom_x = screen_w / 8.0 + 1; w.zoom_y = screen_h / 8.0 + 1
+        w.z = 50
+        n = frames(0.09)
+        times.times do
+          n.times { |i| w.opacity = 255 * (1 - i.to_f / n); frame }
+          n.times { |i| w.opacity = 0; frame } if times > 1
+        end
+        w.bitmap.dispose; w.dispose
+      end
+
+      def black(vp, z = 0)
+        b = Sprite.new(vp)
+        b.bitmap = Bitmap.new(8, 8)
+        b.bitmap.fill_rect(0, 0, 8, 8, Color.new(0, 0, 0))
+        b.zoom_x = screen_w / 8.0 + 1; b.zoom_y = screen_h / 8.0 + 1
+        b.z = z
+        b
+      end
+
+      def ease(t); t * t * (3 - 2 * t); end
+
+      # ---- intros -----------------------------------------------------------------
+      def play_intro
+        snap = @snap
+        return unless snap
+        style = Yami.cfg("battle_intro_style", "random")
+        style = STYLES.sample unless STYLES.include?(style)
+        vp = stage
+        bg = black(vp, 0)
+        pic = Sprite.new(vp); pic.bitmap = snap; pic.z = 10
+        pic.zoom_x = screen_w.to_f / snap.width; pic.zoom_y = screen_h.to_f / snap.height
+        flash(vp)
+        send("intro_#{style}", vp, snap, pic)
+        pic.dispose; bg.bitmap.dispose; bg.dispose
+        vp.dispose
+      rescue StandardError => e
+        Yami.log_once("intro_play", "battle intro: #{e.class}: #{e.message} at #{e.backtrace&.first}")
+      end
+
+      # the map breaks into tiles that fly apart, spin and fall away
+      def intro_shatter(vp, snap, pic)
+        cols = 12; rows = 7
+        tw = (snap.width.to_f / cols).ceil; th = (snap.height.to_f / rows).ceil
+        sx = screen_w.to_f / snap.width; sy = screen_h.to_f / snap.height
+        cx = snap.width / 2.0; cy = snap.height / 2.0
+        tiles = []
+        rows.times do |r|
+          cols.times do |c|
+            t = Sprite.new(vp)
+            t.bitmap = snap
+            t.src_rect.set(c * tw, r * th, tw, th)
+            t.ox = tw / 2; t.oy = th / 2
+            x0 = c * tw + tw / 2.0; y0 = r * th + th / 2.0
+            dx = x0 - cx; dy = y0 - cy
+            d = Math.hypot(dx, dy).nonzero? || 1
+            sp = 6 + rand * 6
+            tiles << [t, x0, y0, dx / d * sp, dy / d * sp - 3, (rand - 0.5) * 24, rand * 0.25]
+            t.zoom_x = sx; t.zoom_y = sy; t.z = 20
+            t.x = x0 * sx; t.y = y0 * sy
+          end
+        end
+        pic.visible = false
+        n = frames(0.85)
+        n.times do |i|
+          t = i.to_f / n
+          tiles.each do |s, x0, y0, vx, vy, spin, delay|
+            k = [(t - delay) / (1 - delay), 0].max
+            s.x = (x0 + vx * k * 40) * sx
+            s.y = (y0 + vy * k * 40 + 260 * k * k) * sy
+            s.angle = spin * k * 10
+            s.zoom_x = sx * (1 - 0.6 * k); s.zoom_y = sy * (1 - 0.6 * k)
+            s.opacity = 255 * (1 - k)
+          end
+          frame
+        end
+        tiles.each { |s, *| s.dispose }
+      end
+
+      # bands slide off to alternating sides, a light streak on each edge
+      def intro_slice(vp, snap, pic)
+        bands = 10
+        bh = (snap.height.to_f / bands).ceil
+        sx = screen_w.to_f / snap.width; sy = screen_h.to_f / snap.height
+        strips = (0...bands).map do |i|
+          s = Sprite.new(vp)
+          s.bitmap = snap
+          s.src_rect.set(0, i * bh, snap.width, bh)
+          s.y = i * bh * sy; s.zoom_x = sx; s.zoom_y = sy; s.z = 20
+          s
+        end
+        pic.visible = false
+        n = frames(0.7)
+        n.times do |f|
+          t = f.to_f / n
+          strips.each_with_index do |s, i|
+            k = ease([[(t - i * 0.03) / 0.7, 0].max, 1].min)
+            s.x = (i.even? ? -1 : 1) * k * screen_w * 1.05
+            s.opacity = 255 * (1 - k * 0.3)
+          end
+          frame
+        end
+        strips.each(&:dispose)
+      end
+
+      # the map spins away into the middle, faster and faster
+      def intro_vortex(vp, snap, pic)
+        pic.ox = snap.width / 2; pic.oy = snap.height / 2
+        pic.x = screen_w / 2; pic.y = screen_h / 2
+        sx = screen_w.to_f / snap.width; sy = screen_h.to_f / snap.height
+        n = frames(0.8)
+        n.times do |f|
+          t = f.to_f / n
+          k = t * t
+          pic.angle = 540 * k
+          pic.zoom_x = sx * (1 - k) + 0.001; pic.zoom_y = sy * (1 - k) + 0.001
+          pic.opacity = 255 * (1 - k * 0.5)
+          pic.tone.set(255 * k, 255 * k, 255 * k, 0) rescue nil
+          frame
+        end
+      end
+
+      # the map breaks down into bigger and bigger pixels, then goes dark
+      def intro_pixels(vp, snap, pic)
+        sx = screen_w.to_f / snap.width; sy = screen_h.to_f / snap.height
+        small = nil
+        [2, 4, 8, 16, 32, 48].each_with_index do |k, i|
+          small&.dispose
+          small = Bitmap.new([snap.width / k, 1].max, [snap.height / k, 1].max)
+          small.stretch_blt(small.rect, snap, snap.rect)
+          pic.bitmap = small
+          pic.zoom_x = sx * snap.width / small.width; pic.zoom_y = sy * snap.height / small.height
+          frames(0.07).times { frame }
+        end
+        n = frames(0.3)
+        n.times { |f| pic.opacity = 255 * (1 - f.to_f / n); frame }
+        pic.bitmap = snap
+        small&.dispose
+      end
+
+      # a circle of light closes in on the player
+      def intro_iris(vp, snap, pic)
+        mask = Sprite.new(vp); mask.z = 30
+        w = screen_w; h = screen_h
+        mask.bitmap = Bitmap.new(w / 2, h / 2) # drawn at half size, shown at full
+        mask.zoom_x = 2; mask.zoom_y = 2
+        cx = w / 4.0; cy = h / 4.0
+        rmax = Math.hypot(cx, cy) + 2
+        n = frames(0.75)
+        ink = Color.new(0, 0, 0)
+        n.times do |f|
+          r = rmax * (1 - ease(f.to_f / n))
+          b = mask.bitmap
+          b.clear
+          (0...b.height).each do |y|
+            dy = y - cy
+            if dy.abs >= r
+              b.fill_rect(0, y, b.width, 1, ink)
+            else
+              half = Math.sqrt(r * r - dy * dy)
+              l = (cx - half).floor; rr = (cx + half).ceil
+              b.fill_rect(0, y, l, 1, ink) if l > 0
+              b.fill_rect(rr, y, b.width - rr, 1, ink) if rr < b.width
+            end
+          end
+          frame
+        end
+        mask.bitmap.dispose; mask.dispose
+      end
+
+      # ---- the way back: the map revealed from black ----------------------------
+      def play_outro(shot)
+        vp = stage
+        bg = black(vp, 0)
+        pic = Sprite.new(vp); pic.bitmap = shot; pic.z = 10
+        pic.zoom_x = screen_w.to_f / shot.width; pic.zoom_y = screen_h.to_f / shot.height
+        # two black bars open from the middle, the map brightening behind them
+        top = black(vp, 20); bot = black(vp, 20)
+        top.zoom_y = bot.zoom_y = screen_h / 16.0 + 1
+        n = frames(0.55)
+        n.times do |f|
+          k = ease(f.to_f / n)
+          top.y = -screen_h / 2.0 * k
+          bot.y = screen_h / 2.0 + screen_h / 2.0 * k
+          pic.tone.set(-255 * (1 - k), -255 * (1 - k), -255 * (1 - k), 0) rescue nil
+          frame
+        end
+        [top, bot, bg].each { |s| s.bitmap.dispose; s.dispose }
+        pic.dispose
+        vp.dispose
+      rescue StandardError => e
+        Yami.log_once("outro_play", "battle outro: #{e.class}: #{e.message}")
+      end
+    end
+  end
+end
+Yami.on_tick { Yami::Intro.wrap! }
+

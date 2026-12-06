@@ -14,6 +14,14 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.unit.sp
+import androidx.compose.material.icons.outlined.TextFields
+import androidx.compose.material.icons.outlined.MusicNote
+import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.FolderOpen
+import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.Code
+import androidx.compose.material.icons.outlined.Gamepad
+import androidx.compose.material.icons.outlined.CatchingPokemon
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
@@ -113,6 +121,8 @@ fun GameDetailScreen(vm: LibraryViewModel, id: String, back: () -> Unit, openSet
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).navigationBarsPadding()) {
             GameHero(vm, g, back = back, onFavorite = { vm.toggleFavorite(id) }, onPlay = { vm.play(ctx, id) },
                 onOptimize = { vm.optimize(id, thenPlay = false, ctx = ctx) })
+
+            BuildCard(g)
 
             Section("Game") {
                 NavRow("Settings", if (g.useGlobalSettings) "Following the game defaults" else "Tuned for this game",
@@ -363,6 +373,79 @@ private fun SnapViewer(uris: List<android.net.Uri>, start: Int, onClose: () -> U
             }
             Text("${i + 1} / ${uris.size}", style = MaterialTheme.typography.labelMedium, color = Dark.Ink,
                 modifier = Modifier.align(Alignment.BottomCenter).padding(16.dp).glass(CircleShape).padding(horizontal = 14.dp, vertical = 6.dp))
+        }
+    }
+}
+
+// ================================================================ how it's built
+private data class Trait(val icon: androidx.compose.ui.graphics.vector.ImageVector, val title: String, val detail: String)
+
+/** What Yami can tell about how the game was made, and what it does for it. */
+private fun traitsOf(dir: java.io.File, g: com.lordnordyx.yami.data.Game): List<Trait> {
+    fun has(vararg path: String): Boolean {
+        var f: java.io.File? = dir
+        for (p in path) f = f?.listFiles()?.firstOrNull { it.name.equals(p, ignoreCase = true) } ?: return false
+        return f != null
+    }
+    val out = ArrayList<Trait>()
+    val names = (dir.list() ?: emptyArray()).map { it.lowercase() }
+    val modern = com.lordnordyx.yami.engine.EngineConfig.modernRuby(dir)
+    val essentials = has("PBS") || has("Data", "dexdata.dat") || has("Data", "species.dat") || has("Plugins")
+    if (essentials) {
+        val era = when {
+            has("Data", "dexdata.dat") -> "classic (v13–v17)"
+            has("Plugins") || modern -> "v19 or newer"
+            else -> "v18 or close"
+        }
+        out += Trait(Icons.Outlined.CatchingPokemon, "Pokémon Essentials, $era",
+            "Widescreen map, wide menus and battles, Yami's battle transitions")
+    } else {
+        out += Trait(Icons.Outlined.Gamepad, g.engineHint.ifBlank { "RPG Maker" }, "Standard RPG Maker game")
+    }
+    out += if (modern) Trait(Icons.Outlined.Code, "Written for modern Ruby", "Made for mkxp-z: runs as it is, no compatibility layer")
+           else Trait(Icons.Outlined.History, "Written for RPG Maker's Ruby 1.8", "Yami translates old syntax and behaviour on the fly")
+    when {
+        has("Graphics", "CustomBattlers") ->
+            out += Trait(Icons.Outlined.AutoAwesome, "Infinite Fusion", "Custom sprites; may download fusion sprites over the internet")
+        has("Graphics", "EBDX") -> out += Trait(Icons.Outlined.AutoAwesome, "Elite Battle DX", "Animated battle scenes: spread and extended in 16:9")
+        has("Graphics", "EBS") || has("Graphics", "Battlebacks", "EBS") ->
+            out += Trait(Icons.Outlined.AutoAwesome, "Elite Battle System", "Animated battle scenes: spread and extended in 16:9")
+    }
+    val scriptsDir = dir.listFiles()?.firstOrNull { it.isDirectory && it.name.equals("Scripts", true) }
+        ?: java.io.File(dir, "Data").listFiles()?.firstOrNull { it.isDirectory && it.name.equals("Scripts", true) }
+    if (scriptsDir?.walkTopDown()?.maxDepth(2)?.any { it.extension == "rb" } == true)
+        out += Trait(Icons.Outlined.FolderOpen, "Loads its scripts from a folder", "Like Reborn, Rejuvenation and Xenoverse")
+    if (names.any { it.endsWith(".rgssad") || it.endsWith(".rgss2a") || it.endsWith(".rgss3a") })
+        out += Trait(Icons.Outlined.Lock, "Packed in an encrypted archive", "Read directly, nothing to extract")
+    val bgm = has("Audio", "BGM")
+    if (bgm && java.io.File(dir, "Audio/BGM").list()?.any { it.lowercase().endsWith(".mid") || it.lowercase().endsWith(".midi") } == true)
+        out += Trait(Icons.Outlined.MusicNote, "MIDI music", "Played through the sound font chosen in Audio settings")
+    if (has("Fonts")) out += Trait(Icons.Outlined.TextFields, "Ships its own fonts", "Used as the game intended")
+    return out
+}
+
+@Composable
+private fun BuildCard(g: com.lordnordyx.yami.data.Game) {
+    var traits by remember(g.id) { mutableStateOf<List<Trait>>(emptyList()) }
+    androidx.compose.runtime.LaunchedEffect(g.id) {
+        traits = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            runCatching { traitsOf(java.io.File(g.path), g) }.getOrDefault(emptyList())
+        }
+    }
+    if (traits.isEmpty()) return
+    Section("How this game is built") {
+        traits.forEach { t ->
+            Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.size(38.dp).clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.primary.copy(alpha = 0.15f)),
+                    contentAlignment = Alignment.Center) {
+                    Icon(t.icon, null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.primary)
+                }
+                Spacer(Modifier.width(14.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(t.title, style = MaterialTheme.typography.titleSmall, color = Dark.Ink)
+                    Text(t.detail, style = MaterialTheme.typography.bodySmall, color = Dark.Mist)
+                }
+            }
         }
     }
 }
