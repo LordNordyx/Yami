@@ -62,6 +62,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.LifecycleRegistry
+import androidx.lifecycle.findViewTreeLifecycleOwner
 import androidx.lifecycle.setViewTreeLifecycleOwner
 import androidx.savedstate.SavedStateRegistry
 import androidx.savedstate.SavedStateRegistryController
@@ -100,6 +101,29 @@ class GameMenuView(
         setViewTreeLifecycleOwner(owner)
         setViewTreeSavedStateRegistryOwner(owner)
         addView(cv, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+    }
+
+    /**
+     * Compose finds its lifecycle from the window's content view (SDL's
+     * layout), not from this view: the engine's activity has none of its own,
+     * so ours goes on the window's root. Runs before the ComposeView below is
+     * attached (a parent is attached before its children).
+     */
+    /** Puts this view's lifecycle on [v] (and so on everything inside it) unless it has one. */
+    fun installOwner(v: View) {
+        if (v.findViewTreeLifecycleOwner() == null) {
+            v.setViewTreeLifecycleOwner(owner)
+            v.setViewTreeSavedStateRegistryOwner(owner)
+        }
+    }
+
+    override fun onAttachedToWindow() {
+        val root = rootView
+        if (root.findViewTreeLifecycleOwner() == null) {
+            root.setViewTreeLifecycleOwner(owner)
+            root.setViewTreeSavedStateRegistryOwner(owner)
+        }
+        super.onAttachedToWindow()
     }
 
     val shown get() = visibility == View.VISIBLE

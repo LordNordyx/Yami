@@ -247,8 +247,13 @@ class PlayerActivity : SDLActivity(), InputManager.InputDeviceListener {
         }
         info = InfoOverlayView(this, accent).apply { showInfo = settings.showInfo && !optimizeMode }
         root.addView(info, match)
-        gameMenu = GameMenuView(this, accent, repo.settings.value.uiSounds, ::sendMenuCommand)
-        root.addView(gameMenu, match)
+        // Yami's menus never decide whether the game starts: if they can't be set up, the game's own menus stay
+        gameMenu = runCatching {
+            GameMenuView(this, accent, repo.settings.value.uiSounds, ::sendMenuCommand).also { gm ->
+                window.decorView.let { d -> gm.installOwner(d); gm.installOwner(root) }
+                root.addView(gm, match)
+            }
+        }.onFailure { android.util.Log.w("Yami", "Yami menus unavailable", it) }.getOrNull()
         menu = QuickMenuView(this, accent, ::onMenuAction).apply { visibility = View.GONE }
         root.addView(menu, match)
         logView = LogOverlayView(this, accent) { logView?.visibility = View.GONE }.apply { visibility = View.GONE }
