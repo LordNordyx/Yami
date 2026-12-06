@@ -46,12 +46,27 @@ eval(<<~RB, TOPLEVEL_BINDING, "100:PField_Field")
     $log << :back
   end
 RB
+# the battle's scene: an opening animation (backdrop and bases sliding in,
+# the black fading off), then its first message
+eval(<<~RB, TOPLEVEL_BINDING, "200:PokeBattle_Scene")
+  class PokeBattle_Scene
+    def pbStartBattle
+      30.times { Graphics.update }        # the opening slide: 30 frames
+      pbDisplayMessage("A wild Pidgey appeared!")
+    end
+    def pbDisplayMessage(t); $said = t; end
+  end
+RB
 def battle
   $log = []
   pbBattleAnimation do
     $log << :battle
-    before = $draws
     $cover_at_start = !Yami::Intro.instance_variable_get(:@cover_vp).nil?
+    before = $draws
+    PokeBattle_Scene.new.pbStartBattle
+    $opening_draws = $draws - before
+    $cover_after_opening = !Yami::Intro.instance_variable_get(:@cover_vp).nil?
+    before = $draws
     10.times { Graphics.update }
     $battle_draws = $draws - before
     $cover_in_battle = Yami::Intro.instance_variable_get(:@cover_vp)
@@ -65,8 +80,10 @@ Yami::Intro::STYLES.each do |style|
   $draws = 0
   battle
   check "#{style}: the game's own steps still happen (music, battle, return)", $log == %i[bgm battle back]
-  check "#{style}: the battle draws every frame; covered at first, uncovered within 10 frames",
-        $battle_draws == 10 && $cover_at_start && $cover_in_battle.nil?
+  check "#{style}: the battle's opening runs hidden and fast, until it first speaks",
+        $cover_at_start && $cover_after_opening && $opening_draws <= 2 && $said
+  check "#{style}: then the battle draws every frame, the cover gone within 10 frames",
+        $battle_draws == 10 && $cover_in_battle.nil?
   check "#{style}: Yami's intro and outro were drawn", $draws > 20
   check "#{style}: the game's hidden frames were mostly skipped", $draws - 10 < 40 + 30 + 40
   check "#{style}: nothing left on screen", Yami::Intro.instance_variable_get(:@cover_vp).nil? &&
@@ -92,7 +109,7 @@ $transitions.clear
 $draws = 0
 battle
 check "Battle intro: game's own - every frame of it drawn, its transition as written",
-      $log == %i[bgm battle back] && $draws >= 40 + 60 + 10 + 30 && $clock_waited == $draws - 140 && $transitions == [20]
+      $log == %i[bgm battle back] && $draws >= 40 + 60 + 30 + 10 + 30 && $clock_waited == $draws - 170 && $transitions == [20]
 # older Essentials aliases and redefines Graphics.transition after Yami
 # loads (Anil froze on its title screen when Yami's hook recursed with it)
 eval(<<~RB, TOPLEVEL_BINDING, "030:Transitions")

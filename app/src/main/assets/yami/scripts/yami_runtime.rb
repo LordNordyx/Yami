@@ -2049,6 +2049,7 @@ if Yami::Wide.on?
       end
 
       def battle?
+        return false if defined?(Yami::Intro) && Yami::Intro.menu_depth > 0   # its bag, party, summary...
         return true if defined?(Yami::Intro) && !Yami::Intro.state.nil?
         return true if $scene && $scene.class.name.to_s =~ /Battle/
         $game_temp.respond_to?(:in_battle) && $game_temp.in_battle ? true : false
@@ -4011,9 +4012,89 @@ module Yami
       def frames(sec); (sec * [Graphics.frame_rate.to_i, 20].max).round; end
 
       # ---- wrapping -----------------------------------------------------------
+      # The battle's own messages and menus: its opening (backdrop sliding
+      # in, bases, the black fade, boxes) is over once it first speaks
+      READY_METHODS = %i[pbDisplayMessage pbDisplayPausedMessage pbDisplayConfirmMessage pbShowCommands
+                         pbCommandMenu pbCommandMenuEx pbFightMenu].freeze
+
+      def battle_scene_classes
+        out = []
+        out << ::Battle::Scene if defined?(::Battle::Scene) && ::Battle::Scene.is_a?(Class)
+        out << ::PokeBattle_Scene if defined?(::PokeBattle_Scene) && ::PokeBattle_Scene.is_a?(Class)
+        out
+      end
+
+      def hook_ready!
+        battle_scene_classes.each do |k|
+          READY_METHODS.each do |m|
+            al = :"yami_ready_#{m}"
+            next unless k.method_defined?(m) && !k.method_defined?(al)
+            k.send(:alias_method, al, m)
+            k.send(:define_method, m) do |*a, &b|
+              Yami::Intro.battle_ready!(m)
+              send(al, *a, &b)
+            end
+          end
+        end
+      rescue StandardError => e
+        Yami.log_once("intro_ready", "battle start: #{e.class}: #{e.message}")
+      end
+
+      def battle_ready!(why)
+        return unless @state == :lift && !@ready
+        @ready = now
+        @ready_why = why
+        Yami::Recorder.mark("the battle speaks (#{why}): its opening is done")
+      end
+
+      # Full-screen menus opened in a battle (party, bag, summary...): while
+      # one is up the battle's wide layout steps aside and the menu stays 4:3
+      def menu_depth; @menu_depth || 0; end
+
+      def hook_menus!
+        return if @menus_hooked
+        @menus_hooked = true
+        @menu_depth = 0
+        n = 0
+        Object.constants.each do |c|
+          next unless c.to_s =~ /Scene\z/ && c.to_s !~ /Battle|Map|Title|Intro|Load|Credits|Movie|Spriteset/
+          k = (Object.const_get(c) rescue nil)
+          next unless k.is_a?(Class) && k.method_defined?(:pbStartScene) && k.method_defined?(:pbEndScene)
+          next if k.method_defined?(:yami_menu_start)
+          k.send(:alias_method, :yami_menu_start, :pbStartScene)
+          k.send(:alias_method, :yami_menu_end, :pbEndScene)
+          k.send(:define_method, :pbStartScene) do |*a, &b|
+            unless @yami_menu_on
+              @yami_menu_on = true
+              Yami::Intro.menu_in
+            end
+            yami_menu_start(*a, &b)
+          end
+          k.send(:define_method, :pbEndScene) do |*a, &b|
+            begin
+              yami_menu_end(*a, &b)
+            ensure
+              if @yami_menu_on
+                @yami_menu_on = false
+                Yami::Intro.menu_out
+              end
+            end
+          end
+          n += 1
+        end
+        Yami.log("battle menus: #{n} menu scenes stay 4:3 when opened in a battle") if n > 0
+      rescue StandardError => e
+        Yami.log_once("intro_menus", "battle menus: #{e.class}: #{e.message}")
+      end
+
+      def menu_in; @menu_depth = menu_depth + 1; end
+      def menu_out; @menu_depth = [menu_depth - 1, 0].max; end
+
       def wrap!
         return if (@check -= 1) > 0
         @check = 60
+        hook_ready!
+        hook_menus! if $scene && $scene.class.name.to_s =~ /Scene_Map/
         FULL_METHODS.each do |n|
           next unless Object.private_method_defined?(n) || Object.method_defined?(n)
           orig = Object.instance_method(n)
@@ -4033,6 +4114,8 @@ module Yami
         wide = wide?
         Yami::Wide.full_depth += 1 if wide
         own = yami?
+        @menu_depth = 0
+        hook_ready!
         Yami::Recorder.start(own)
         @t0 = now if own
         @t_anim = @t_block = nil
@@ -4082,12 +4165,23 @@ module Yami
           @hidden_n = 0
           true
         when :lift
-          # the battle's first frames stay under the cover until its 16:9
-          # picture is complete - in wide modes, until its background has
-          # been carried into the sides (at most a second); then the cover
-          # fades out in a few frames
-          @lift += 1
+          # The battle's own opening (its backdrop and bases sliding in, the
+          # black fading off, the boxes) runs hidden and fast-forwarded like
+          # the transition before it, until the battle first speaks ("A wild
+          # ... appeared!"): then everything is where the game puts it. A
+          # few frames more for the 16:9 picture (background carried into
+          # the sides), then the cover fades out at once.
           @first_frame ||= now
+          unless @ready
+            if now - @first_frame < 2.0
+              fast_forward
+              return true
+            end
+            @ready = now
+            @ready_why = "time limit"
+            Yami::Recorder.mark("the battle's opening: time limit")
+          end
+          @lift += 1
           if @fade
             @fade += 1
             if @fade >= 6 || !@cover
@@ -4110,33 +4204,38 @@ module Yami
               @settled = (@settled || 0) + 1
               need = 2
             end
-            if @settled >= need || @lift >= frames(1.2)
+            if @settled >= need || @lift >= frames(0.6)
               Yami::Recorder.mark("cover starts fading (#{@settled >= need ? "settled" : "time limit"})")
-              @lift_reason = @settled >= need ? (wait_for_sides? ? "#{@last_n} background layer(s) in 16:9" : "first frames") : "waited 1.2 s"
+              @lift_reason = "opening done (#{@ready_why}), " +
+                             (@settled >= need ? (wait_for_sides? ? "#{@last_n} background layer(s) in 16:9" : "first frames") : "waited 0.6 s")
               @fade = 0
             end
           end
           false
         when :hidden, :exit_hidden
-          Yami::Recorder.on_update(@skips % 30 == 29)
-          # the game's own frames: not drawn, not waited for - but every 8th
-          # one goes through, so the frame counter and the window keep moving
           @hidden_n = (@hidden_n || 0) + 1 if @state == :hidden
-          @skips += 1
-          if @skips % 30 == 0 || @skips > 1800
-            Yami.tick
-            Graphics.yami_update
-          else
-            # a skipped frame still counts: transitions that wait for
-            # Graphics.frame_count to move on finish in their own number of
-            # updates, not 30 times as many - and so do those that wait on
-            # the clock (Anil's): the game's clocks move a frame's time on too
-            (Graphics.frame_count += 1) rescue nil
-            @warp += 1.0 / [Graphics.frame_rate.to_i, 1].max
-          end
+          fast_forward
           true
         else
           false
+        end
+      end
+
+      # the game's own frames: not drawn, not waited for - but every 30th
+      # one goes through, so the frame counter and the window keep moving
+      def fast_forward
+        Yami::Recorder.on_update(@skips % 30 == 29)
+        @skips += 1
+        if @skips % 30 == 0 || @skips > 1800
+          Yami.tick
+          Graphics.yami_update
+        else
+          # a skipped frame still counts: transitions that wait for
+          # Graphics.frame_count to move on finish in their own number of
+          # updates, not 30 times as many - and so do those that wait on
+          # the clock (Anil's): the game's clocks move a frame's time on too
+          (Graphics.frame_count += 1) rescue nil
+          @warp += 1.0 / [Graphics.frame_rate.to_i, 1].max
         end
       end
 
@@ -4148,6 +4247,8 @@ module Yami
         Yami::Recorder.mark("the battle begins (pbBattleAnimation's block)")
         if @cover_vp
           @state = :lift
+          @ready = nil
+          @skips = 0
           @lift = 0
           @fade = nil
           @settled = 0

@@ -165,6 +165,18 @@ canvas.dispose
 Graphics.update
 check "  without the text canvas the parts spread again", sh.(ally) < 0
 art.dispose
+# the battle's own bag / party / summary: 4:3 while it is up
+eval("class PokemonParty_Scene; def pbStartScene(*); end; def pbEndScene; end; end", TOPLEVEL_BINDING, "300:UI_Party")
+Yami::Intro.hook_menus!
+2.times { Graphics.update }
+spread_before = sh.(foe)
+party = PokemonParty_Scene.new
+party.pbStartScene
+2.times { Graphics.update }
+check "a menu opened in a battle (party): stays 4:3, the battle's spreading steps aside", spread_before != 0 && sh.(foe) == 0
+party.pbEndScene
+2.times { Graphics.update }
+check "  closed: the battle spreads out again", sh.(foe) == spread_before
 # other menus stay 4:3: nothing spread, nothing mirrored
 $scene = Object.new
 2.times { Graphics.update }
