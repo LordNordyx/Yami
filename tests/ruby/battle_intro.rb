@@ -20,10 +20,13 @@ module Graphics
   end
 end
 $draws = 0
+module Graphics; class << self; def transition(d = 8, *); $transitions << d; end; def freeze; end; end; end
+$transitions = []
 eval(<<~RB, TOPLEVEL_BINDING, "100:PField_Field")
   def pbBattleAnimation(bgm = nil)
     $log << :bgm
     40.times { Graphics.update }          # the game's own intro: 40 frames
+    Graphics.freeze; Graphics.transition(20)
     yield if block_given?
     30.times { Graphics.update }          # its way back: 30 frames
     $log << :back
@@ -34,6 +37,7 @@ def battle
   pbBattleAnimation do
     $log << :battle
     before = $draws
+    $cover_at_start = !Yami::Intro.instance_variable_get(:@cover_vp).nil?
     10.times { Graphics.update }
     $battle_draws = $draws - before
     $cover_in_battle = Yami::Intro.instance_variable_get(:@cover_vp)
@@ -47,14 +51,18 @@ Yami::Intro::STYLES.each do |style|
   $draws = 0
   battle
   check "#{style}: the game's own steps still happen (music, battle, return)", $log == %i[bgm battle back]
-  check "#{style}: the battle draws every frame, uncovered", $battle_draws == 10 && $cover_in_battle.nil?
+  check "#{style}: the battle draws every frame; covered at first, uncovered within 10 frames",
+        $battle_draws == 10 && $cover_at_start && $cover_in_battle.nil?
   check "#{style}: Yami's intro and outro were drawn", $draws > 20
-  check "#{style}: the game's hidden frames were mostly skipped", $draws - 10 < 40 + 30 + 60
+  check "#{style}: the game's hidden frames were mostly skipped", $draws - 10 < 40 + 30 + 40
   check "#{style}: nothing left on screen", Yami::Intro.instance_variable_get(:@cover_vp).nil? &&
         Yami::Intro.instance_variable_get(:@state).nil?
 end
+check "while hidden, the game's own Graphics.transition finishes at once", $transitions.include?(0)
+$transitions.clear
 Yami::CFG["battle_intro"] = "game"
 $draws = 0
 battle
-check "Battle intro: game's own - every frame of it drawn", $log == %i[bgm battle back] && $draws == 40 + 10 + 30
+check "Battle intro: game's own - every frame of it drawn, its transition as written",
+      $log == %i[bgm battle back] && $draws == 40 + 10 + 30 && $transitions == [20]
 exit($fails.zero? ? 0 : 1)

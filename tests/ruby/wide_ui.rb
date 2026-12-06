@@ -62,6 +62,10 @@ check "zoomed, panning background: the strips at the screen edges",
       left.src_rect.x == 100 && left.src_rect.width == 53 && left.zoom_x == 2.0 &&
       right.src_rect.x == 420 - 53 && right.x == 640 - 106
 field.src_rect = Rect.new(0, 0, 640, 480); field.zoom_x = 1.0; field.zoom_y = 1.0; field.ox = 0
+field.opacity = 30
+Graphics.update
+check "background fading in: its sides follow from the first frame", left.visible && left.opacity == 30
+field.opacity = 255
 Yami::Features::STATE["wide_bg"] = false
 Graphics.update
 check "extended backgrounds off: the sides hidden", !left.visible && !right.visible

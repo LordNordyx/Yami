@@ -30,7 +30,7 @@ enum class Look(val label: String, val blurb: String, val fit: ScreenFit?, val s
 
 @Serializable
 enum class BattleIntro(val label: String, val blurb: String) {
-    YAMI("Yami's", "Full-screen intros and a reveal on the way back, the same in every game"),
+    YAMI("Yami's", "The screen shatters into squares; the map is revealed on the way back. Quick, the same in every game"),
     GAME("The game's own", "Each game's own transition (drawn across the whole wide screen)"),
 }
 
@@ -135,7 +135,7 @@ data class GameSettings(
     val wideBackgrounds: Boolean = true,
     /** Battle start/end animation: Yami's own or the game's. */
     val battleIntro: BattleIntro = BattleIntro.YAMI,
-    val introStyle: IntroStyle = IntroStyle.RANDOM,
+    val introStyle: IntroStyle = IntroStyle.SHATTER,
     /** What fills the sides of 4:3 menus in panoramic mode. */
     val menuSides: MenuSides = MenuSides.ART,
     /** Shiny odds for new Pokémon: 0 = the game's own, else 1 in N (512, 256, 128). */

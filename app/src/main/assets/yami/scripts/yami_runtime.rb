@@ -2113,7 +2113,8 @@ if Yami::Wide.on?
         b = (o.bitmap rescue nil)
         return false unless b && !b.disposed?
         file = b.instance_variable_get(:@yami_file)
-        return false if (o.opacity rescue 255).to_i < 100
+        # (also while it fades in: the sides fade with it, never pop in later)
+        return false if (o.opacity rescue 255).to_i <= 0
         return file ? true : false if o.is_a?(Plane)
         return false unless o.is_a?(Sprite)
         return false if o.mirror || o.zoom_x.to_f <= 0 || (o.angle.to_f != 0 rescue false)
@@ -3929,6 +3930,7 @@ module Yami
           Yami::Wide.full_depth -= 1 if wide
           finish_exit
           finish_intro
+          cover_off
           @state = nil
         end
       end
@@ -3953,11 +3955,24 @@ module Yami
           @state = :hidden
           @skips = 0
           true
+        when :lift
+          # the battle's first frames under the cover: its wide layout and
+          # extended background are in place before anything is seen; then
+          # the cover fades out in a few frames
+          @lift += 1
+          k = @lift - 3
+          if k >= 6 || !@cover
+            cover_off
+            @state = :battle
+          elsif k > 0
+            @cover.opacity = 255 * (1 - k / 6.0)
+          end
+          false
         when :hidden, :exit_hidden
           # the game's own frames: not drawn, not waited for - but every 8th
           # one goes through, so the frame counter and the window keep moving
           @skips += 1
-          if @skips % 8 == 0 || @skips > 900
+          if @skips % 30 == 0 || @skips > 1800
             Yami.tick
             Graphics.yami_update
           end
@@ -3969,13 +3984,24 @@ module Yami
 
       def finish_intro
         return unless @state == :hidden || @state == :intro || @state == :busy
-        cover_off
         @snap&.dispose unless @snap&.disposed?
         @snap = nil
-        @state = :battle
+        if @cover_vp
+          @state = :lift
+          @lift = 0
+        else
+          @state = :battle
+        end
       end
 
+      # while hidden, the game's own screen transitions finish at once
+      def hiding?; @state == :hidden || @state == :exit_hidden; end
+
       def start_exit
+        if @state == :lift
+          cover_off
+          @state = :battle
+        end
         return unless @state == :battle
         cover_on
         @state = :exit_hidden
@@ -4036,7 +4062,7 @@ module Yami
         w.bitmap.fill_rect(0, 0, 8, 8, Color.new(255, 255, 255))
         w.zoom_x = screen_w / 8.0 + 1; w.zoom_y = screen_h / 8.0 + 1
         w.z = 50
-        n = frames(0.09)
+        n = frames(0.06)
         times.times do
           n.times { |i| w.opacity = 255 * (1 - i.to_f / n); frame }
           n.times { |i| w.opacity = 0; frame } if times > 1
@@ -4059,13 +4085,13 @@ module Yami
       def play_intro
         snap = @snap
         return unless snap
-        style = Yami.cfg("battle_intro_style", "random")
-        style = STYLES.sample unless STYLES.include?(style)
+        style = Yami.cfg("battle_intro_style", "shatter")
+        style = "shatter" unless STYLES.include?(style)
         vp = stage
         bg = black(vp, 0)
         pic = Sprite.new(vp); pic.bitmap = snap; pic.z = 10
         pic.zoom_x = screen_w.to_f / snap.width; pic.zoom_y = screen_h.to_f / snap.height
-        flash(vp)
+        flash(vp, 1)
         send("intro_#{style}", vp, snap, pic)
         pic.dispose; bg.bitmap.dispose; bg.dispose
         vp.dispose
@@ -4089,14 +4115,14 @@ module Yami
             x0 = c * tw + tw / 2.0; y0 = r * th + th / 2.0
             dx = x0 - cx; dy = y0 - cy
             d = Math.hypot(dx, dy).nonzero? || 1
-            sp = 6 + rand * 6
-            tiles << [t, x0, y0, dx / d * sp, dy / d * sp - 3, (rand - 0.5) * 24, rand * 0.25]
+            sp = 9 + rand * 8
+            tiles << [t, x0, y0, dx / d * sp, dy / d * sp - 4, (rand - 0.5) * 30, rand * 0.18]
             t.zoom_x = sx; t.zoom_y = sy; t.z = 20
             t.x = x0 * sx; t.y = y0 * sy
           end
         end
         pic.visible = false
-        n = frames(0.85)
+        n = frames(0.5)
         n.times do |i|
           t = i.to_f / n
           tiles.each do |s, x0, y0, vx, vy, spin, delay|
@@ -4212,7 +4238,7 @@ module Yami
         # two black bars open from the middle, the map brightening behind them
         top = black(vp, 20); bot = black(vp, 20)
         top.zoom_y = bot.zoom_y = screen_h / 16.0 + 1
-        n = frames(0.55)
+        n = frames(0.35)
         n.times do |f|
           k = ease(f.to_f / n)
           top.y = -screen_h / 2.0 * k
@@ -4230,4 +4256,10 @@ module Yami
   end
 end
 Yami.on_tick { Yami::Intro.wrap! }
+Graphics.singleton_class.prepend(Module.new do
+  def transition(*a)
+    return super(0) if Yami::Intro.hiding?
+    super
+  end
+end)
 
