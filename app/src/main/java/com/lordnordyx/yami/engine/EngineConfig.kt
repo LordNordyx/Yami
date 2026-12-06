@@ -195,19 +195,17 @@ object EngineConfig {
     }
 
     /**
-     * Was the game written for modern Ruby (Essentials v19+, Reborn-family,
-     * Infinite Fusion: they ship for mkxp-z) or for RPG Maker's own Ruby 1.8?
-     * mkxp-z games carry their Ruby runtime (x64-msvcrt-ruby3xx.dll) and a
-     * developer mkxp.json; classic ones carry RGSS10xE.dll (or nothing). The
-     * Ruby 1.8 compatibility layer is only for the classic ones.
+     * Was the game written for modern Ruby (Essentials v19+, Reborn family,
+     * Infinite Fusion) or for RPG Maker's own Ruby 1.8? Only the Ruby 3
+     * runtime the modern ones ship (x64-msvcrt-ruby3xx.dll) tells: classic
+     * games often ship an mkxp.json too (for old Linux ports: Xenoverse), so
+     * that says nothing. When unsure: classic, the compatibility layer on.
      */
     fun modernRuby(dir: File): Boolean {
         val names = (dir.list() ?: emptyArray()).map { it.lowercase() }
         val rgssDll = names.any { it.matches(Regex("rgss\\d+[a-z]?\\.dll")) }
-        val rubyDll = names.any { it.matches(Regex(".*ruby[23]\\d*\\.dll")) }
-        val devJson = "mkxp.json.original" in names ||
-            ("mkxp.json" in names && runCatching { !File(dir, "mkxp.json").readText().contains("\"$MARKER\"") }.getOrDefault(false))
-        return !rgssDll && (rubyDll || devJson)
+        val ruby3Dll = names.any { it.matches(Regex(".*msvcrt-ruby3\\d*\\.dll")) }
+        return ruby3Dll && !rgssDll
     }
 
     private val lenientJson = Json { isLenient = true; ignoreUnknownKeys = true }
