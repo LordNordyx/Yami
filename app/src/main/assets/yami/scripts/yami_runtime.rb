@@ -2041,8 +2041,19 @@ if Yami::Wide.on?
         @active
       end
 
+      # Battles only: their parts (battlers, databoxes, command boxes) stand
+      # on their own and spread well; other menus are drawn as one picture
+      # and stay 4:3 in the middle (Yami's own menus are the 16:9 ones)
       def compute_active
-        @active = engine? && Yami::Wide.panoramic? && Yami::Features.on?("wide_ui") && Yami::Wide.margin > 0
+        @active = engine? && Yami::Wide.panoramic? && Yami::Features.on?("wide_ui") && Yami::Wide.margin > 0 && battle?
+      end
+
+      def battle?
+        return true if defined?(Yami::Intro) && !Yami::Intro.state.nil?
+        return true if $scene && $scene.class.name.to_s =~ /Battle/
+        $game_temp.respond_to?(:in_battle) && $game_temp.in_battle ? true : false
+      rescue StandardError
+        false
       end
 
       def track(o); @objs << o if @objs.size < 6000; end

@@ -69,6 +69,18 @@ module Yami
           hooked << :PokemonStorageScreen
         end
       end
+      # every Essentials menu is opened by the map (Scene_Map#call_menu):
+      # also those plugins make (Anil, Voltseon's...), whatever class they use
+      if defined?(::Scene_Map) && ::Scene_Map.method_defined?(:call_menu) && !::Scene_Map.method_defined?(:yami_game_call_menu) &&
+         (!hooked.empty? || defined?(::PokemonGlobalMetadata))
+        ::Scene_Map.class_eval do
+          alias_method :yami_game_call_menu, :call_menu
+          def call_menu(*a)
+            Yami::Menus.from_map { yami_game_call_menu(*a) }
+          end
+        end
+        hooked << :"Scene_Map#call_menu"
+      end
       # a plain RPG Maker XP game: its menu scene
       if hooked.empty? && defined?(::Scene_Menu) && ::Scene_Menu.method_defined?(:main) &&
          !::Scene_Menu.method_defined?(:yami_game_main) && $game_party.respond_to?(:actors)
@@ -91,6 +103,25 @@ module Yami
       @menu = menu
       @flavor = :ess
       run(:pause) { yield }
+    end
+
+    # the map's menu button, before any game menu class is involved
+    def from_map
+      return yield unless enabled? && !@open && trainer
+      $game_temp.menu_calling = false if $game_temp.respond_to?(:menu_calling=)
+      $game_temp.in_menu = true if $game_temp.respond_to?(:in_menu=)
+      $game_player.straighten if $game_player.respond_to?(:straighten)
+      menu = nil
+      [:PokemonPauseMenu, :PokemonMenu].each do |c|
+        next if menu || !Object.const_defined?(c)
+        menu = (Object.const_get(c).new(NullScene.new) rescue nil)
+      end
+      @menu = menu
+      @flavor = :ess
+      Yami.log("Yami menus: opened from the map")
+      run(:pause) { yield }
+    ensure
+      $game_temp.in_menu = false if $game_temp.respond_to?(:in_menu=) && !@open
     end
 
     def pc(screen)

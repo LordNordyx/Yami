@@ -165,6 +165,11 @@ canvas.dispose
 Graphics.update
 check "  without the text canvas the parts spread again", sh.(ally) < 0
 art.dispose
+# other menus stay 4:3: nothing spread, nothing mirrored
+$scene = Object.new
+2.times { Graphics.update }
+check "outside battles: menus stay 4:3 (no spreading)", [ally, foe, box, cmd].all? { |o| sh.(o) == 0 }
+$scene = Scene_Battle.new
 Yami::Features::STATE["wide_ui"] = false
 2.times { Graphics.update }
 check "wide menus off (live): everything back in place", [bg, ally, foe, box, hp, frame, text, cmd, list_vp].all? { |o| sh.(o) == 0 }

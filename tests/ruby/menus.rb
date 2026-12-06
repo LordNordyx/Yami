@@ -172,7 +172,13 @@ when "v21"
       def initialize(scene, storage); @scene = scene; @storage = storage; end
       def pbStartScreen(cmd); $game_pc = true; end
     end
-    class Scene_Map; end
+    class PokemonGlobalMetadata; end
+    class Game_Temp; attr_accessor :menu_calling, :in_menu; end
+    $game_temp = Game_Temp.new
+    class Scene_Map
+      # a plugin's own pause menu (not PokemonPauseMenu)
+      def call_menu; $plugin_menu = true; $game_temp.in_menu = false; end
+    end
     $player = Player.new
     $bag = PokemonBag.new
     $storage = PokemonStorage.new
@@ -230,6 +236,16 @@ when "v21"
   check "anything unexpected: the game's own menu instead", $game_menu_shown && r == :game_menu
   class << $player; remove_method :party; end
 
+  # a plugin's own menu, opened by the map: Yami's menu instead, theirs on request
+  $states.clear
+  $queue = ["20|close"]
+  $game_temp.menu_calling = true
+  Scene_Map.new.call_menu
+  check "a plugin's pause menu (Scene_Map#call_menu): Yami's menu instead", $states.size == 1 && !$plugin_menu &&
+        !$game_temp.menu_calling && !$game_temp.in_menu && $states[0]["more"].map { |m| m["id"] } == ["h:pokedex", "h:quit"]
+  $queue = ["21|game_menu"]
+  Scene_Map.new.call_menu
+  check "  the plugin's own menu when asked for", $plugin_menu
   # PC boxes
   $states.clear
   pc = PokemonStorageScreen.new(nil, $storage)

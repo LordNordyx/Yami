@@ -102,7 +102,7 @@ class QuickMenuView(
         add(Action.TURBO, "Speed-up", onOff(s.turbo))
         add(Action.INSTANT_TEXT, "Instant text", onOff(s.instantText))
         add(Action.MINIMAP, "Minimap", onOff(s.minimap))
-        if (s.wideUi != null) add(Action.WIDE_UI, "Wide menus", if (s.wideUi) "16:9" else "4:3")
+        if (s.wideUi != null) add(Action.WIDE_UI, "Wide battles", if (s.wideUi) "16:9" else "4:3")
         add(Action.YAMI_MENUS, "Game menus", if (s.yamiMenus) "Yami" else "the game's")
         add(Action.TOUCH, "Touch controls", if (s.touchVisible) "shown" else "hidden")
         add(Action.EDIT_LAYOUT, "Edit touch layout")
