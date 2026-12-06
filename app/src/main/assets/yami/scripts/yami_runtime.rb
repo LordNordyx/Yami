@@ -3897,6 +3897,7 @@ module Yami
     STYLES = %w[shatter slice vortex pixels iris].freeze
     FULL_METHODS = %i[pbBattleAnimation].freeze
     @state = nil        # nil | :intro | :hidden | :exit
+    @warp = 0.0         # seconds the game's clocks are ahead (hidden frames)
     @skips = 0
     @check = 0
 
@@ -4030,9 +4031,11 @@ module Yami
             Graphics.yami_update
           else
             # a skipped frame still counts: transitions that wait for
-            # Graphics.frame_count to move on (Anil's) finish in their own
-            # number of updates, not 30 times as many
+            # Graphics.frame_count to move on finish in their own number of
+            # updates, not 30 times as many - and so do those that wait on
+            # the clock (Anil's): the game's clocks move a frame's time on too
             (Graphics.frame_count += 1) rescue nil
+            @warp += 1.0 / [Graphics.frame_rate.to_i, 1].max
           end
           true
         else
@@ -4058,7 +4061,13 @@ module Yami
         end
       end
 
-      def now; Process.clock_gettime(Process::CLOCK_MONOTONIC); end
+      # Yami's own clock: real time, never the game's warped one
+      def now
+        Process.respond_to?(:yami_real_clock) ? Process.yami_real_clock(Process::CLOCK_MONOTONIC) : Process.clock_gettime(Process::CLOCK_MONOTONIC)
+      end
+
+      # how far the game's clocks have been moved on (they never go back)
+      def warp; @warp; end
 
       def wait_for_sides?
         wide? && defined?(Yami::Wide::Spread) && Yami::Wide::Spread.active? && Yami::Features.on?("wide_bg")
@@ -4357,6 +4366,38 @@ Yami.on_tick { Yami::Intro.wrap! }
 # redefines transition after Yami loads, and a prepended module would sit in
 # front of the game's version - the game's alias would call Yami's, Yami's
 # super the game's, forever (Anil froze on its title screen).
+# The game's clocks, moved on by hidden skipped frames (see intercept_update).
+# Hooked like the game would hook them (alias + redefine), never prepended.
+class << Time
+  alias_method :yami_real_now, :now
+  def now(*a, **kw)
+    t = yami_real_now(*a, **kw)
+    w = Yami::Intro.warp
+    w > 0 ? t + w : t
+  end
+end
+module Process
+  class << self
+    alias_method :yami_real_clock, :clock_gettime
+    def clock_gettime(id, *unit)
+      t = yami_real_clock(id, *unit)
+      w = Yami::Intro.warp
+      return t unless w > 0 && t.is_a?(Float) && unit.empty?
+      t + w
+    end
+  end
+end
+if defined?(System) && System.respond_to?(:uptime)
+  class << System
+    alias_method :yami_real_uptime, :uptime
+    def uptime(*a)
+      t = yami_real_uptime(*a)
+      w = Yami::Intro.warp
+      w > 0 && t.is_a?(Numeric) ? t + w : t
+    end
+  end
+end
+
 if Graphics.respond_to?(:transition)
   class << Graphics
     alias_method :yami_native_transition, :transition
@@ -4402,7 +4443,7 @@ module Yami
       def sheet_path; @sheet; end
       def timeline_text; @text; end
 
-      def now; Process.clock_gettime(Process::CLOCK_MONOTONIC); end
+      def now; Yami::Intro.now; end
       def ms; ((now - @t0) * 1000).round; end
 
       def start(own)
@@ -4414,6 +4455,8 @@ module Yami
         @shots = []
         @n = 0
         @after = nil
+        @hidden_rows = 0
+        @hidden_shots = 0
         mark(own ? "battle start (Battle transitions: Yami's)" : "battle start (Battle transitions: the game's own)")
       rescue StandardError
         @on = false
@@ -4421,17 +4464,25 @@ module Yami
 
       def mark(what)
         return unless @on
-        @rows << [ms, "## #{what}"]
+        @rows << [ms, "## #{what}  (game clocks +#{Yami::Intro.warp.round(2)} s)"]
       end
 
       # where the game's code is: the first frame outside Yami
+      # where the game's code is: its first frames outside Yami, past the
+      # plugins that wrap Graphics.update (each shows up as an "update")
       def game_spot
-        caller_locations(3, 14).each do |l|
+        out = []
+        locs = caller_locations(3, 30) || []
+        locs.each_with_index do |l, i|
           p = l.path.to_s
           next if p.include?("yami_") || p.start_with?("<")
-          return "#{File.basename(p)}:#{l.lineno} #{l.label}"
+          # a Graphics.update wrapper: called from another update - skip it
+          nxt = locs[i + 1]
+          next if out.empty? && l.label.to_s =~ /update\z/ && nxt && nxt.label.to_s =~ /update\z/
+          out << "#{File.basename(p)}:#{l.lineno} #{l.label}"
+          break if out.size >= 3
         end
-        "?"
+        out.empty? ? "?" : out.join(" < ")
       rescue StandardError
         "?"
       end
@@ -4440,11 +4491,18 @@ module Yami
         return unless @on
         @n += 1
         st = Yami::Intro.state
+        # the game's hidden frames: one row in 25 (there can be thousands)
+        if (st == :hidden || st == :exit_hidden) && !drawn
+          @hidden_rows = (@hidden_rows || 0) + 1
+          return unless @hidden_rows % 25 == 1
+        end
         ext = defined?(Yami::Wide::Spread) ? Yami::Wide::Spread.extended_count : 0
         cov = Yami::Intro.cover
         @rows << [ms, st.inspect, drawn ? "drawn" : "skipped", Graphics.frame_count.to_i, ext,
                   cov && !cov.disposed? ? cov.opacity.to_i : "-", game_spot] if @rows.size < MAX_ROWS
-        shoot(st) if @film && @n % 4 == 1 && @shots.size < MAX_SHOTS
+        hid = st == :hidden || st == :exit_hidden
+        shoot(st) if @film && @n % 4 == 1 && @shots.size < MAX_SHOTS &&
+                     (!hid || (@hidden_shots = (@hidden_shots || 0) + 1) <= 8)
         if st == :battle || st.nil?
           @after ||= @n
           stop if @n - @after > 75

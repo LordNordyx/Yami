@@ -33,6 +33,13 @@ eval(<<~RB, TOPLEVEL_BINDING, "100:PField_Field")
       $waited += 1
       break if $waited > 5000
     end
+    t0 = Time.now; m0 = Process.clock_gettime(Process::CLOCK_MONOTONIC)   # ...and one on the clock (Anil)
+    $clock_waited = 0
+    until Time.now - t0 >= 0.5 && Process.clock_gettime(Process::CLOCK_MONOTONIC) - m0 >= 0.5
+      Graphics.update
+      $clock_waited += 1
+      break if $clock_waited > 100_000
+    end
     Graphics.freeze; Graphics.transition(20)
     yield if block_given?
     30.times { Graphics.update }          # its way back: 30 frames
@@ -67,6 +74,8 @@ Yami::Intro::STYLES.each do |style|
 end
 check "while hidden, the game's own Graphics.transition finishes at once", $transitions.include?(0)
 check "a wait timed on Graphics.frame_count takes its own number of updates while hidden", $waited <= 61
+check "a wait timed on the clock (Time.now, monotonic) passes in a frame per update while hidden", $clock_waited.between?(1, 40)
+check "Time.now still takes its keyword", (Time.now(in: "+01:00") rescue nil).is_a?(Time)
 $transitions.clear
 # the battle recorder: armed from the in-game menu, it times and films the next battle start
 Yami::CFG["battle_intro_style"] = "shatter"
@@ -83,7 +92,7 @@ $transitions.clear
 $draws = 0
 battle
 check "Battle intro: game's own - every frame of it drawn, its transition as written",
-      $log == %i[bgm battle back] && $draws == 40 + 60 + 10 + 30 && $transitions == [20]
+      $log == %i[bgm battle back] && $draws >= 40 + 60 + 10 + 30 && $clock_waited == $draws - 140 && $transitions == [20]
 # older Essentials aliases and redefines Graphics.transition after Yami
 # loads (Anil froze on its title screen when Yami's hook recursed with it)
 eval(<<~RB, TOPLEVEL_BINDING, "030:Transitions")
