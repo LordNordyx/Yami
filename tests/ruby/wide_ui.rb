@@ -136,6 +136,35 @@ check "screen transitions section draws at full width", $tr_width == 852
 # a battler sliding in across the screen never jumps
 xs = (0..20).map { |i| foe.x = 640 - i * 30; Graphics.update; foe.x + sh.(foe) }
 check "a part sliding across moves smoothly", xs.each_cons(2).all? { |a, b| (a - b).abs <= 30 + 30 }
+# Essentials v21 party panel: one sprite keeping its background, HP bar and
+# icon as sprites of its own - they move together
+panel_class = Class.new(Sprite) do
+  def initialize(vp, mk)
+    super(vp)
+    self.bitmap = Bitmap.new(256, 96); self.src_rect = Rect.new(0, 0, 256, 96); self.x = 0; self.y = 100; self.opacity = 255
+    @bg = mk.(vp, 0, 100, 256, 96)
+    @hpbar = mk.(vp, 120, 140, 96, 8)
+    @parts = { "icon" => mk.(vp, 10, 110, 64, 64) }
+  end
+  attr_reader :bg, :hpbar, :parts
+end
+pn = panel_class.new(bvp, sprite)
+Graphics.update
+check "a panel's own sprites (background, HP bar, icon) move with it",
+      sh.(pn) != 0 && [pn.bg, pn.hpbar, pn.parts["icon"]].all? { |x| sh.(x) == sh.(pn) }
+pn.bg.dispose; pn.hpbar.dispose; pn.parts["icon"].dispose; pn.dispose
+# a menu painted as one picture: the boxes in the background art, the text
+# on a full-screen canvas - nothing moves out of its box
+bg.bitmap.solid = true
+art = Sprite.new(bvp); art.bitmap = Bitmap.new("Graphics/Pictures/trainercard"); art.src_rect = Rect.new(0, 0, 640, 480); art.opacity = 255
+canvas = sprite.(bvp, 0, 0, 640, 480)
+Graphics.update
+check "painted menu (picture + text canvas): its parts stay in their boxes",
+      [ally, foe, box, hp, frame, cmd].all? { |o| sh.(o) == 0 } && sh.(list_vp) == 0
+canvas.dispose
+Graphics.update
+check "  without the text canvas the parts spread again", sh.(ally) < 0
+art.dispose
 Yami::Features::STATE["wide_ui"] = false
 2.times { Graphics.update }
 check "wide menus off (live): everything back in place", [bg, ally, foe, box, hp, frame, text, cmd, list_vp].all? { |o| sh.(o) == 0 }

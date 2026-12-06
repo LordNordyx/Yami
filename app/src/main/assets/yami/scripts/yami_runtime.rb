@@ -2244,6 +2244,50 @@ if Yami::Wide.on?
         @ext&.each_value { |pair| pair.each { |c| c.visible = false unless c.disposed? } }
       end
 
+      # the sprites (and windows) an object keeps in its own variables
+      def owned(o, tracked, grouped, depth = 0)
+        out = []
+        o.instance_variables.each do |iv|
+          next if iv == :@yami_ext
+          v = o.instance_variable_get(iv)
+          vals = v.is_a?(Array) ? v : v.is_a?(Hash) ? v.values : [v]
+          vals.each do |x|
+            next if x.equal?(o) || !tracked[x] || grouped[x] || out.any? { |y| y.equal?(x) }
+            out << x
+            out.concat(owned(x, tracked, grouped, depth + 1)) if depth < 2
+          end
+        end
+        out.reject { |x| x.equal?(o) }.uniq(&:object_id)
+      rescue StandardError
+        []
+      end
+
+      # viewports showing a full-screen picture with a full-screen canvas
+      # of drawn text over it
+      def painted_viewports(bw, bh)
+        pics = {}.compare_by_identity
+        canv = {}.compare_by_identity
+        @objs.each do |o|
+          next unless o.is_a?(Sprite) && (o.visible rescue false) && o.opacity.to_i > 0
+          next if o.instance_variable_get(:@yami_ext)
+          vp = (o.viewport rescue nil)
+          next if vp && (vp.instance_variable_get(:@yami_unclip) || !wide_vp?(vp))
+          r = rect_of(o)
+          next unless r && r[0] <= 4 && r[2] >= bw * 0.9 && r[3] >= bh * 0.8
+          key = vp || :screen
+          if o.bitmap.instance_variable_get(:@yami_file)
+            pics[key] = true
+          elsif !canv[key] && !opaque_edges?(o.bitmap, o.src_rect, r[0], o.zoom_x.to_f, bw)
+            canv[key] = true
+          end
+        rescue StandardError
+          next
+        end
+        out = {}.compare_by_identity
+        pics.each_key { |k| out[k] = true if canv[k] }
+        out
+      end
+
       def sync
         was = @active
         compute_active
@@ -2279,6 +2323,28 @@ if Yami::Wide.on?
         rescue StandardError
           next
         end
+        # a part drawn as several sprites held by one (Essentials' party
+        # panels: background, HP bar, ball, icon, the text canvas) moves as one
+        tracked = {}.compare_by_identity
+        @objs.each { |o| tracked[o] = true }
+        @objs.each do |o|
+          next if grouped[o] || o.is_a?(Plane)
+          kids = owned(o, tracked, grouped)
+          next if kids.empty?
+          members = [o] + kids
+          members.each { |x| grouped[x] = true }
+          rs = members.map { |x| rect_of(x) }.compact
+          next if rs.empty?
+          x0 = rs.map { |r| r[0] }.min; y0 = rs.map { |r| r[1] }.min
+          x1 = rs.map { |r| r[0] + r[2] }.max; y1 = rs.map { |r| r[1] + r[3] }.max
+          parts << [members, x0, y0, x1 - x0, y1 - y0, (o.viewport rescue nil), o.is_a?(Window)]
+        rescue StandardError
+          next
+        end
+        # a menu painted as one picture (the boxes in the background art,
+        # the text on a full-screen canvas over it - a trainer card, a bag):
+        # nothing in it can move without leaving its box, so it stays as made
+        painted = painted_viewports(bw, bh)
         # smaller UI viewports (a list, a panel) move as one
         @vps.each do |v|
           next if v.instance_variable_get(:@yami_unclip) || v.instance_variable_get(:@yami_full) || !(v.visible rescue false)
@@ -2313,6 +2379,7 @@ if Yami::Wide.on?
             end
             j -= 1
           end
+          s = 0 if painted[p[5] || :screen] || (p[5].nil? && !painted.empty?)
           s ||= w >= bw * 0.7 ? 0 : curve(x + w / 2.0, bw, m)
           shifts[i] = s
           p[0].each { |o| set(o, s) }
