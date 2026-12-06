@@ -2214,7 +2214,11 @@ if Yami::Wide.on?
       end
 
       def extended?
-        (@ext || {}).any? { |_, pr| pr.any? { |c| !c.disposed? && c.visible } }
+        extended_count > 0
+      end
+
+      def extended_count
+        (@ext || {}).count { |_, pr| pr.any? { |c| !c.disposed? && c.visible } }
       end
 
       def hide_extensions
@@ -3980,10 +3984,19 @@ module Yami
               @cover.opacity = 255 * (1 - @fade / 6.0)
             end
           else
-            ready = !wait_for_sides? || Yami::Wide::Spread.extended?
-            @settled = ready ? (@settled || 0) + 1 : 0
-            if @settled >= 2 || @lift >= frames(1.0)
-              @lift_reason = @settled >= 2 ? (wait_for_sides? ? "background in 16:9" : "first frames") : "waited 1 s"
+            # every layer of the background (sky, ground, platforms...) in
+            # the sides, and no new one for a few frames
+            if wait_for_sides?
+              n = Yami::Wide::Spread.extended_count
+              @settled = n > 0 && n == @last_n ? (@settled || 0) + 1 : 0
+              @last_n = n
+              need = 4
+            else
+              @settled = (@settled || 0) + 1
+              need = 2
+            end
+            if @settled >= need || @lift >= frames(1.2)
+              @lift_reason = @settled >= need ? (wait_for_sides? ? "#{@last_n} background layer(s) in 16:9" : "first frames") : "waited 1.2 s"
               @fade = 0
             end
           end
@@ -3996,6 +4009,11 @@ module Yami
           if @skips % 30 == 0 || @skips > 1800
             Yami.tick
             Graphics.yami_update
+          else
+            # a skipped frame still counts: transitions that wait for
+            # Graphics.frame_count to move on (Anil's) finish in their own
+            # number of updates, not 30 times as many
+            (Graphics.frame_count += 1) rescue nil
           end
           true
         else
@@ -4013,6 +4031,7 @@ module Yami
           @lift = 0
           @fade = nil
           @settled = 0
+          @last_n = -1
           @first_frame = nil
         else
           @state = :battle

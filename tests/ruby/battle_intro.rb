@@ -15,7 +15,7 @@ class Sprite; def tone; @tone ||= Tone.new; end; end unless Sprite.method_define
 module Graphics
   class << self
     alias_method :stub_draw, :yami_update
-    def yami_update(*); $draws += 1; stub_draw; end
+    def yami_update(*); $draws += 1; self.frame_count = frame_count.to_i + 1; stub_draw; end
     def yami_native_snap(*); Bitmap.new(640, 480); end
   end
 end
@@ -26,6 +26,13 @@ eval(<<~RB, TOPLEVEL_BINDING, "100:PField_Field")
   def pbBattleAnimation(bgm = nil)
     $log << :bgm
     40.times { Graphics.update }          # the game's own intro: 40 frames
+    start = Graphics.frame_count          # ...and a wait timed on the frame counter (Anil)
+    $waited = 0
+    until Graphics.frame_count - start >= 60
+      Graphics.update
+      $waited += 1
+      break if $waited > 5000
+    end
     Graphics.freeze; Graphics.transition(20)
     yield if block_given?
     30.times { Graphics.update }          # its way back: 30 frames
@@ -59,12 +66,13 @@ Yami::Intro::STYLES.each do |style|
         Yami::Intro.instance_variable_get(:@state).nil?
 end
 check "while hidden, the game's own Graphics.transition finishes at once", $transitions.include?(0)
+check "a wait timed on Graphics.frame_count takes its own number of updates while hidden", $waited <= 61
 $transitions.clear
 Yami::CFG["battle_intro"] = "game"
 $draws = 0
 battle
 check "Battle intro: game's own - every frame of it drawn, its transition as written",
-      $log == %i[bgm battle back] && $draws == 40 + 10 + 30 && $transitions == [20]
+      $log == %i[bgm battle back] && $draws == 40 + 60 + 10 + 30 && $transitions == [20]
 # older Essentials aliases and redefines Graphics.transition after Yami
 # loads (Anil froze on its title screen when Yami's hook recursed with it)
 eval(<<~RB, TOPLEVEL_BINDING, "030:Transitions")
